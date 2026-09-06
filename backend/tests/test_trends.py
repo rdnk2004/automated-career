@@ -31,6 +31,7 @@ def test_get_keywords_endpoint():
     mock_result = MagicMock()
     mock_result.scalars.return_value.all.return_value = []
     mock_db.execute.return_value = mock_result
+    mock_db.add = MagicMock()
 
     app.dependency_overrides[get_db] = lambda: mock_db
     try:
