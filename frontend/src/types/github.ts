@@ -16,8 +16,8 @@ export interface RepoScan {
   };
   has_gitignore?: boolean;
   has_env_file?: boolean;
-  leaked_secrets?: any[];
-  ai_issues?: any[];
+  leaked_secrets?: { file: string; line: number; pattern: string }[];
+  ai_issues?: { severity: string; description: string; file?: string }[];
   scanned_at: string;
 }
 

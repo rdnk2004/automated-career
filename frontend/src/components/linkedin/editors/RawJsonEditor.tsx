@@ -27,8 +27,9 @@ export function RawJsonEditor({
       const parsed = JSON.parse(newVal);
       setError(null);
       onChange(parsed);
-    } catch (e: any) {
-      setError(e.message || 'Invalid JSON syntax');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Invalid JSON syntax';
+      setError(msg);
     }
   };
 
@@ -38,7 +39,7 @@ export function RawJsonEditor({
       const formatted = JSON.stringify(parsed, null, 2);
       setText(formatted);
       setError(null);
-    } catch (e: any) {
+    } catch {
       setError('Cannot format invalid JSON');
     }
   };

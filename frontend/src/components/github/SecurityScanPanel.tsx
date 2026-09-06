@@ -73,7 +73,7 @@ export function SecurityScanPanel({
         </div>
 
         <div className="text-[11px] font-mono text-muted-foreground bg-secondary/40 px-2.5 py-1 rounded-lg border border-border/40">
-          {new Date(scan.scanned_at || Date.now()).toLocaleDateString()}
+          {scan.scanned_at ? new Date(scan.scanned_at).toLocaleDateString() : 'Just now'}
         </div>
       </div>
 

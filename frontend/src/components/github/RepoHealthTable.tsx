@@ -97,7 +97,7 @@ export function RepoHealthTable({
 
   // Filter and Sort Repositories
   const filteredAndSortedRepos = useMemo(() => {
-    let result = repos.filter((repo) => {
+    const result = repos.filter((repo) => {
       // Search filter
       const matchesSearch =
         repo.name.toLowerCase().includes(search.toLowerCase()) ||

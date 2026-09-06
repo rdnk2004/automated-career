@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 type KeyCombo = string;
 type HotkeyCallback = (e: KeyboardEvent) => void;
@@ -27,7 +27,9 @@ export function useHotkeys(
   } = options;
 
   const callbackRef = useRef<HotkeyCallback>(callback);
-  callbackRef.current = callback;
+  useLayoutEffect(() => {
+    callbackRef.current = callback;
+  });
 
   useEffect(() => {
     if (!enabled) return;
