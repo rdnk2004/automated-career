@@ -73,13 +73,15 @@ async def sync_repos_task(task_id: str):
             task_manager.update_progress(task_id, completed_steps=2, message=f"Reconciling database (pruning private/stale repos)...")
 
             # Prune any repositories from DB that are private or no longer in GitHub public list
-            synced_github_ids = {r['id'] for r in repos if 'id' in r}
-            db_all_res = await db.execute(select(GithubRepo))
-            existing_db_repos = db_all_res.scalars().all()
-            for existing_repo in existing_db_repos:
-                if existing_repo.github_id not in synced_github_ids or existing_repo.is_private:
-                    logger.info(f"Removing private/stale repo from database: {existing_repo.full_name}")
-                    await db.delete(existing_repo)
+            # SAFETY GUARD: Only prune if repos were successfully retrieved to prevent accidental wipeouts on network/API errors
+            if repos:
+                synced_github_ids = {r['id'] for r in repos if 'id' in r}
+                db_all_res = await db.execute(select(GithubRepo))
+                existing_db_repos = db_all_res.scalars().all()
+                for existing_repo in existing_db_repos:
+                    if existing_repo.github_id not in synced_github_ids or existing_repo.is_private:
+                        logger.info(f"Removing private/stale repo from database: {existing_repo.full_name}")
+                        await db.delete(existing_repo)
 
             for i, repo_data in enumerate(repos, 1):
                 result = await db.execute(

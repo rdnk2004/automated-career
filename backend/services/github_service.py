@@ -184,7 +184,7 @@ class GitHubService:
                 response = await self._get(client, f"/repos/{repo_full_name}/contents/{path}")
                 data = response.json()
                 if "content" in data and data["encoding"] == "base64":
-                    return base64.b64decode(data["content"]).decode('utf-8')
+                    return base64.b64decode(data["content"]).decode('utf-8', errors='replace')
                 return None
             except httpx.HTTPStatusError as e:
                 if e.response.status_code in (401, 403):
@@ -193,7 +193,7 @@ class GitHubService:
                             res = await self._get(anon_client, f"/repos/{repo_full_name}/contents/{path}")
                             data = res.json()
                             if "content" in data and data["encoding"] == "base64":
-                                return base64.b64decode(data["content"]).decode('utf-8')
+                                return base64.b64decode(data["content"]).decode('utf-8', errors='replace')
                         except Exception:
                             return None
                 if e.response.status_code == 404:
@@ -374,6 +374,8 @@ class GitHubService:
         leaked_secrets = []
         
         extensions_to_scan = ('.py', '.js', '.ts', '.json', '.yml', '.yaml', '.txt', '.md')
+        ignored_path_substrings = ('node_modules/', 'venv/', '.venv/', 'dist/', 'build/', 'vendor/', 'package-lock.json', '.min.js')
+        candidate_files = []
         
         for item in tree:
             if item.get("type") != "blob":
@@ -389,20 +391,40 @@ class GitHubService:
             
             if path == ".env" or path.endswith("/.env"):
                 has_env_file = True
+
+            # Skip common generated and third-party directories
+            if any(ign in path for ign in ignored_path_substrings):
+                continue
                 
             if path.endswith(extensions_to_scan) or "config" in path.lower() or "secret" in path.lower():
-                content = await self.get_file_content(repo_full_name, path)
-                if content:
-                    lines = content.split('\n')
-                    for line_num, line in enumerate(lines, 1):
-                        for pattern, description in SECRET_PATTERNS:
-                            if re.search(pattern, line):
-                                leaked_secrets.append({
-                                    "file": path,
-                                    "line": line_num,
-                                    "pattern": description
-                                })
-                await asyncio.sleep(0.05)
+                candidate_files.append(path)
+
+        # Prioritize files likely to contain secrets (e.g. env, config, secret, settings)
+        def _score_path(p: str) -> int:
+            p_lower = p.lower()
+            if "secret" in p_lower or "cred" in p_lower or "key" in p_lower:
+                return 0
+            if "config" in p_lower or "setting" in p_lower or ".env" in p_lower:
+                return 1
+            if "/" not in p: # root-level files
+                return 2
+            return 3
+
+        candidate_files.sort(key=_score_path)
+        # Cap to top 30 candidate files to preserve GitHub API quotas and avoid timeouts
+        for path in candidate_files[:30]:
+            content = await self.get_file_content(repo_full_name, path)
+            if content:
+                lines = content.split('\n')
+                for line_num, line in enumerate(lines, 1):
+                    for pattern, description in SECRET_PATTERNS:
+                        if re.search(pattern, line):
+                            leaked_secrets.append({
+                                "file": path,
+                                "line": line_num,
+                                "pattern": description
+                            })
+            await asyncio.sleep(0.05)
                 
         return {
             "has_gitignore": has_gitignore,

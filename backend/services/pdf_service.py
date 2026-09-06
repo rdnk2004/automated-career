@@ -1,4 +1,5 @@
 import io
+import html
 from typing import Dict, List, Any, Optional
 from reportlab.lib.pagesizes import letter
 from reportlab.lib import colors
@@ -121,27 +122,33 @@ class PDFExportService:
             bottomMargin=36
         )
 
+        def _esc(val: Any) -> str:
+            """Escape XML characters for safe ReportLab Paragraph parsing."""
+            if val is None:
+                return ""
+            return html.escape(str(val), quote=False)
+
         styles = self._create_styles()
         story = []
 
         # 1. Header (Name & Contact Details)
-        name = resume_data.get("name") or "Candidate Resume"
+        name = _esc(resume_data.get("name") or "Candidate Resume")
         story.append(Paragraph(name, styles["Name"]))
 
         contact_parts = []
         c_data = resume_data.get("contact", {})
         if c_data.get("email"):
-            contact_parts.append(c_data["email"])
+            contact_parts.append(_esc(c_data["email"]))
         if c_data.get("phone"):
-            contact_parts.append(c_data["phone"])
+            contact_parts.append(_esc(c_data["phone"]))
         if c_data.get("location"):
-            contact_parts.append(c_data["location"])
+            contact_parts.append(_esc(c_data["location"]))
         if c_data.get("linkedin"):
-            contact_parts.append(c_data["linkedin"])
+            contact_parts.append(_esc(c_data["linkedin"]))
         if c_data.get("github"):
-            contact_parts.append(c_data["github"])
+            contact_parts.append(_esc(c_data["github"]))
 
-        contact_str = "  •  ".join(contact_parts) if contact_parts else resume_data.get("target_role", "")
+        contact_str = "  •  ".join(contact_parts) if contact_parts else _esc(resume_data.get("target_role", ""))
         if contact_str:
             story.append(Paragraph(contact_str, styles["ContactInfo"]))
 
@@ -152,7 +159,7 @@ class PDFExportService:
         if summary:
             story.append(Paragraph("PROFESSIONAL SUMMARY", styles["SectionHeader"]))
             story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#E2E8F0"), spaceAfter=4))
-            story.append(Paragraph(summary, styles["Body"]))
+            story.append(Paragraph(_esc(summary), styles["Body"]))
             story.append(Spacer(1, 6))
 
         # 3. Core Technical Skills
@@ -160,7 +167,7 @@ class PDFExportService:
         if skills:
             story.append(Paragraph("CORE SKILLS & TECHNOLOGIES", styles["SectionHeader"]))
             story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#E2E8F0"), spaceAfter=4))
-            skills_str = " • ".join(skills) if isinstance(skills, list) else str(skills)
+            skills_str = " • ".join([_esc(s) for s in skills]) if isinstance(skills, list) else _esc(str(skills))
             story.append(Paragraph(skills_str, styles["Body"]))
             story.append(Spacer(1, 6))
 
@@ -171,9 +178,9 @@ class PDFExportService:
             story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#E2E8F0"), spaceAfter=4))
             
             for item in experience:
-                title = item.get("title", "")
-                company = item.get("company", "")
-                dates = item.get("dates", "")
+                title = _esc(item.get("title", ""))
+                company = _esc(item.get("company", ""))
+                dates = _esc(item.get("dates", ""))
                 
                 header_line = f"<b>{title}</b> — {company}"
                 if dates:
@@ -188,7 +195,7 @@ class PDFExportService:
                 for b in bullets:
                     cleaned_b = b.lstrip("-•* ").strip()
                     if cleaned_b:
-                        story.append(Paragraph(f"• {cleaned_b}", styles["Bullet"]))
+                        story.append(Paragraph(f"• {_esc(cleaned_b)}", styles["Bullet"]))
                 story.append(Spacer(1, 4))
 
         # 5. Education
@@ -198,9 +205,9 @@ class PDFExportService:
             story.append(Paragraph("EDUCATION", styles["SectionHeader"]))
             story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#E2E8F0"), spaceAfter=4))
             for edu in education:
-                degree = edu.get("degree", "")
-                school = edu.get("school", "")
-                dates = edu.get("dates", "")
+                degree = _esc(edu.get("degree", ""))
+                school = _esc(edu.get("school", ""))
+                dates = _esc(edu.get("dates", ""))
                 edu_str = f"<b>{degree}</b> — {school}" + (f" ({dates})" if dates else "")
                 story.append(Paragraph(edu_str, styles["Body"]))
 
@@ -210,7 +217,7 @@ class PDFExportService:
             story.append(Spacer(1, 4))
             story.append(Paragraph("CERTIFICATIONS", styles["SectionHeader"]))
             story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#E2E8F0"), spaceAfter=4))
-            certs_str = " • ".join(certs) if isinstance(certs, list) else str(certs)
+            certs_str = " • ".join([_esc(c) for c in certs]) if isinstance(certs, list) else _esc(str(certs))
             story.append(Paragraph(certs_str, styles["Body"]))
 
         # Build Document

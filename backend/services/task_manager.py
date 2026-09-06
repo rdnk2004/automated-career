@@ -7,10 +7,26 @@ class TaskManager:
     Thread-safe, asynchronous in-memory background task registry.
     Tracks live execution status, item progress, percentages, and errors.
     """
+    MAX_TASKS = 200
+
     def __init__(self):
         self._tasks: Dict[str, Dict[str, Any]] = {}
 
+    def _prune_old_tasks(self) -> None:
+        """Keep memory bounded by removing oldest finished tasks when exceeding capacity."""
+        if len(self._tasks) <= self.MAX_TASKS:
+            return
+        finished = [
+            (tid, t) for tid, t in self._tasks.items()
+            if t.get("status") in ("completed", "failed")
+        ]
+        finished.sort(key=lambda x: x[1].get("updated_at") or x[1].get("created_at"))
+        excess = len(self._tasks) - self.MAX_TASKS
+        for tid, _ in finished[:excess]:
+            self._tasks.pop(tid, None)
+
     def create_task(self, task_type: str, total_steps: int = 1, metadata: Optional[Dict[str, Any]] = None) -> str:
+        self._prune_old_tasks()
         task_id = str(uuid.uuid4())
         now = datetime.now(timezone.utc)
         self._tasks[task_id] = {

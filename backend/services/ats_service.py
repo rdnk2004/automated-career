@@ -27,7 +27,7 @@ class ATSService:
     def _load_companies(self) -> List[Dict[str, str]]:
         if not self.registry_path.exists():
             return []
-        with open(self.registry_path, "r") as f:
+        with open(self.registry_path, "r", encoding="utf-8") as f:
             data = json.load(f)
         return data.get("companies", [])
 
