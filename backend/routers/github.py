@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 from typing import List, Optional
 
 from database import get_db, AsyncSessionLocal
+from config import settings
 from models.github import GithubRepo, RepoScan
 from models.suggestions import SuggestionLog
 from schemas.github import (
@@ -47,47 +48,27 @@ async def sync_repos_task(task_id: str):
     task_manager.update_progress(task_id, completed_steps=0, message="Connecting to GitHub API...")
     async with AsyncSessionLocal() as db:
         try:
-            repos = await github_service.get_all_repos()
+            listing = await github_service.get_all_repos()
+            repos = listing.repositories
             total = len(repos)
-            task_manager.update_progress(task_id, completed_steps=1, message=f"Fetched {total} repos from GitHub. Verifying README files...")
+            task_manager.update_progress(task_id, completed_steps=1, message=f"Verifying {total} README files...")
 
-            # Concurrently fetch README metadata & contents
+            # Finish external reads before any database changes. A failed fetch
+            # must leave the previous successful snapshot and its scans intact.
             semaphore = asyncio.Semaphore(8)
-            async def fetch_readme_info(repo_name: str):
+
+            async def fetch_readme(repo_name: str):
                 async with semaphore:
-                    try:
-                        return repo_name, await github_service.get_readme(repo_name)
-                    except Exception as e:
-                        logger.debug(f"Readme fetch error for {repo_name}: {e}")
-                        return repo_name, {"has_readme": False, "content": None}
+                    return await github_service.get_readme(repo_name)
 
-            readme_tasks = [fetch_readme_info(r['full_name']) for r in repos if r.get('full_name')]
-            readme_results = await asyncio.gather(*readme_tasks, return_exceptions=True)
-            
-            readme_map = {}
-            for res in readme_results:
-                if isinstance(res, tuple):
-                    r_name, r_info = res
-                    readme_map[r_name] = r_info
+            readmes = await asyncio.gather(*(fetch_readme(r["full_name"]) for r in repos))
+            task_manager.update_progress(task_id, completed_steps=2, message="Saving public repositories...")
+            result = await db.execute(select(GithubRepo).with_for_update())
+            existing = {r.github_id: r for r in result.scalars().all()}
+            synced_at = datetime.now(timezone.utc)
 
-            task_manager.update_progress(task_id, completed_steps=2, message=f"Reconciling database (pruning private/stale repos)...")
-
-            # Prune any repositories from DB that are private or no longer in GitHub public list
-            # SAFETY GUARD: Only prune if repos were successfully retrieved to prevent accidental wipeouts on network/API errors
-            if repos:
-                synced_github_ids = {r['id'] for r in repos if 'id' in r}
-                db_all_res = await db.execute(select(GithubRepo))
-                existing_db_repos = db_all_res.scalars().all()
-                for existing_repo in existing_db_repos:
-                    if existing_repo.github_id not in synced_github_ids or existing_repo.is_private:
-                        logger.info(f"Removing private/stale repo from database: {existing_repo.full_name}")
-                        await db.delete(existing_repo)
-
-            for i, repo_data in enumerate(repos, 1):
-                result = await db.execute(
-                    select(GithubRepo).where(GithubRepo.github_id == repo_data['id'])
-                )
-                repo = result.scalars().first()
+            for repo_data, readme in zip(repos, readmes):
+                repo = existing.pop(repo_data["id"], None)
                 if not repo:
                     repo = GithubRepo(github_id=repo_data['id'])
                     db.add(repo)
@@ -116,19 +97,25 @@ async def sync_repos_task(task_id: str):
                 pushed_at_str = repo_data.get('pushed_at')
                 repo.last_pushed_at = parse_iso_datetime(pushed_at_str)
 
-                # Set README status & content
-                r_info = readme_map.get(repo.full_name, {})
-                repo.has_readme = r_info.get("has_readme", False)
-                if r_info.get("content"):
-                    repo.readme_content = r_info.get("content")
+                repo.has_readme = readme["has_readme"]
+                repo.readme_content = readme["content"]
+                repo.synced_at = synced_at
+
+            # Retain scan history for repos that leave the public listing. An
+            # anonymous listing cannot establish the visibility of collaborations.
+            owner = settings.github_username.strip().casefold()
+            for missing in existing.values():
+                if listing.includes_collaborators or missing.full_name.partition("/")[0].casefold() == owner:
+                    missing.is_private = True
 
             await db.commit()
-            task_manager.complete_task(task_id, result={"synced_count": total})
-            logger.info(f"Synced {total} public & collaborated repos from GitHub with rich stats and README status")
-        except Exception as e:
-            logger.error(f"sync_repos_task failed: {e}")
-            task_manager.fail_task(task_id, str(e))
+            coverage = "public_and_collaborated" if listing.includes_collaborators else "public_only"
+            task_manager.complete_task(task_id, result={"synced_count": total, "coverage": coverage})
+            logger.info("Synced %s repositories (%s)", total, coverage)
+        except Exception as exc:
             await db.rollback()
+            logger.error("GitHub sync failed (%s)", type(exc).__name__)
+            task_manager.fail_task(task_id, "GitHub sync failed. No changes saved. Check connectivity and GitHub access.")
 
 
 async def scan_batch_repos_task(task_id: str, repo_full_names: List[str]):
@@ -137,7 +124,7 @@ async def scan_batch_repos_task(task_id: str, repo_full_names: List[str]):
     async with AsyncSessionLocal() as db:
         try:
             result = await db.execute(
-                select(GithubRepo).where(GithubRepo.full_name.in_(repo_full_names))
+                select(GithubRepo).where(GithubRepo.is_private.is_(False), GithubRepo.full_name.in_(repo_full_names))
             )
             repos = result.scalars().all()
             logger.info(f"Starting background portfolio evaluation for batch of {len(repos)} repositories")
@@ -162,9 +149,9 @@ async def scan_batch_repos_task(task_id: str, repo_full_names: List[str]):
 
                     scan = RepoScan(
                         repo_id=repo.id,
-                        health_score=eval_data.get("resume_score", 75),
-                        resume_score=eval_data.get("resume_score", 75),
-                        portfolio_tier=eval_data.get("portfolio_tier", "Tier 2: Strong Supporting"),
+                        health_score=eval_data["resume_score"],
+                        resume_score=eval_data["resume_score"],
+                        portfolio_tier=eval_data["portfolio_tier"],
                         key_technologies=eval_data.get("key_technologies", []),
                         architecture_summary=eval_data.get("architecture_summary", ""),
                         resume_bullets=eval_data.get("resume_bullets", []),
@@ -191,7 +178,7 @@ async def scan_all_repos_task(task_id: str):
     """Evaluate all repos in DB sequentially."""
     async with AsyncSessionLocal() as db:
         try:
-            result = await db.execute(select(GithubRepo))
+            result = await db.execute(select(GithubRepo).where(GithubRepo.is_private.is_(False)))
             repos = result.scalars().all()
             total = len(repos)
             logger.info(f"Starting background portfolio evaluation for all {total} repositories")
@@ -216,9 +203,9 @@ async def scan_all_repos_task(task_id: str):
 
                     scan = RepoScan(
                         repo_id=repo.id,
-                        health_score=eval_data.get("resume_score", 75),
-                        resume_score=eval_data.get("resume_score", 75),
-                        portfolio_tier=eval_data.get("portfolio_tier", "Tier 2: Strong Supporting"),
+                        health_score=eval_data["resume_score"],
+                        resume_score=eval_data["resume_score"],
+                        portfolio_tier=eval_data["portfolio_tier"],
                         key_technologies=eval_data.get("key_technologies", []),
                         architecture_summary=eval_data.get("architecture_summary", ""),
                         resume_bullets=eval_data.get("resume_bullets", []),
@@ -348,7 +335,7 @@ async def evaluate_repo(req: EvaluateRepoRequest, db: AsyncSession = Depends(get
     Perform deep codebase inspection on a repository and evaluate resume worthiness.
     """
     result = await db.execute(
-        select(GithubRepo).where(GithubRepo.full_name == req.repo_full_name)
+        select(GithubRepo).where(GithubRepo.is_private.is_(False), GithubRepo.full_name == req.repo_full_name)
     )
     repo = result.scalars().first()
     if not repo:
@@ -374,9 +361,9 @@ async def evaluate_repo(req: EvaluateRepoRequest, db: AsyncSession = Depends(get
 
     scan = RepoScan(
         repo_id=repo.id,
-        health_score=eval_data.get("resume_score", 75),
-        resume_score=eval_data.get("resume_score", 75),
-        portfolio_tier=eval_data.get("portfolio_tier", "Tier 2: Strong Supporting"),
+        health_score=eval_data["resume_score"],
+        resume_score=eval_data["resume_score"],
+        portfolio_tier=eval_data["portfolio_tier"],
         key_technologies=eval_data.get("key_technologies", []),
         architecture_summary=eval_data.get("architecture_summary", ""),
         resume_bullets=eval_data.get("resume_bullets", []),
@@ -398,8 +385,8 @@ async def evaluate_repo(req: EvaluateRepoRequest, db: AsyncSession = Depends(get
 
     return ProjectEvaluationResponse(
         repo_full_name=req.repo_full_name,
-        resume_score=scan.resume_score or 75,
-        portfolio_tier=scan.portfolio_tier or "Tier 2: Strong Supporting",
+        resume_score=scan.resume_score,
+        portfolio_tier=scan.portfolio_tier,
         key_technologies=scan.key_technologies or [],
         architecture_summary=scan.architecture_summary or "",
         resume_bullets=scan.resume_bullets or [],
@@ -418,7 +405,7 @@ async def scan_repo_alias(req: RepoScanRequest, db: AsyncSession = Depends(get_d
     
     # Fetch created scan
     result = await db.execute(
-        select(GithubRepo).where(GithubRepo.full_name == req.repo_full_name)
+        select(GithubRepo).where(GithubRepo.is_private.is_(False), GithubRepo.full_name == req.repo_full_name)
     )
     repo = result.scalars().first()
     scan_res = await db.execute(
@@ -433,25 +420,28 @@ async def generate_repo_readme(req: GenerateReadmeRequest, db: AsyncSession = De
     Generate an elite README with Mermaid architecture diagrams based on actual code.
     """
     result = await db.execute(
-        select(GithubRepo).where(GithubRepo.full_name == req.repo_full_name)
+        select(GithubRepo).where(GithubRepo.is_private.is_(False), GithubRepo.full_name == req.repo_full_name)
     )
     repo = result.scalars().first()
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
 
     code_info = await github_service.inspect_repo_code(req.repo_full_name)
-    readme_md = await generate_readme(
-        repo_data={
-            "name": repo.name,
-            "description": repo.description,
-            "language": repo.language,
-            "topics": repo.topics or [],
-            "full_name": repo.full_name,
-        },
-        file_tree=code_info.get("file_tree", ""),
-        sample_code=code_info.get("sample_code", ""),
-        style=req.style or "recruiter",
-    )
+    try:
+        readme_md = await generate_readme(
+            repo_data={
+                "name": repo.name,
+                "description": repo.description,
+                "language": repo.language,
+                "topics": repo.topics or [],
+                "full_name": repo.full_name,
+            },
+            file_tree=code_info.get("file_tree", ""),
+            sample_code=code_info.get("sample_code", ""),
+            style=req.style or "recruiter",
+        )
+    except (RuntimeError, ValueError, TimeoutError) as exc:
+        raise HTTPException(status_code=502, detail="README generation failed. Please try again.") from exc
 
     log = SuggestionLog(
         suggestion_type="github_readme",
