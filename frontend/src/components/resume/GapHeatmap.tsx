@@ -17,8 +17,8 @@ interface CellDetail {
 }
 
 export function GapHeatmap() {
-  const { activeTitle } = useJobStore();
-  const { data: keywords, isLoading: isKwLoading } = useJobKeywords(activeTitle);
+  const { activeTitle, activeLocation } = useJobStore();
+  const { data: keywords, isLoading: isKwLoading, isError } = useJobKeywords(activeTitle, activeLocation);
   const { data: profile, isLoading: isProfLoading } = useProfile();
   const { data: repos } = useRepos();
 
@@ -37,8 +37,13 @@ export function GapHeatmap() {
 
     // 1. Profile Listed Skills
     const skillsSec = profile?.sections?.find(s => s.section_type === 'skills');
-    const profileSkills: string[] = (skillsSec?.content?.skills || [])
-      .map((s: any) => (typeof s === 'string' ? s : s.name || '').toLowerCase())
+    const skills: unknown[] = Array.isArray(skillsSec?.content.skills) ? skillsSec.content.skills : [];
+    const profileSkills = skills
+      .map(s => {
+        if (typeof s === 'string') return s.toLowerCase();
+        if (s && typeof s === 'object' && 'name' in s && typeof s.name === 'string') return s.name.toLowerCase();
+        return '';
+      })
       .filter(Boolean);
 
     // 2. GitHub Repositories (Languages, Topics, Names)
@@ -72,6 +77,9 @@ export function GapHeatmap() {
     const cols = topKeywords.map(kwObj => {
       const kw = kwObj.keyword;
       const kwLower = kw.toLowerCase();
+      // Avoid counting JavaScript as Java or "retail" as AI.
+      const escaped = kwLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const term = new RegExp(`(^|[^a-z0-9])${escaped}(?![a-z0-9])`);
       let kwHasAnyMatch = false;
 
       const rowEvaluations = rows.map(r => {
@@ -79,21 +87,21 @@ export function GapHeatmap() {
         let evidence = 'No evidence found in this source';
 
         if (r.id === 'skills') {
-          const direct = profileSkills.find(s => s === kwLower || s.includes(kwLower) || kwLower.includes(s));
+          const direct = profileSkills.find(skill => term.test(skill));
           if (direct) {
             status = 'match';
             evidence = `Explicitly listed under Profile Skills ("${direct}")`;
             kwHasAnyMatch = true;
           }
         } else if (r.id === 'github') {
-          const matchedRepo = githubSkills.find(g => g.term.includes(kwLower) || kwLower.includes(g.term));
+          const matchedRepo = githubSkills.find(g => term.test(g.term));
           if (matchedRepo) {
             status = 'match';
             evidence = `Matched in GitHub repository: ${matchedRepo.repoName}`;
             kwHasAnyMatch = true;
           }
         } else if (r.id === 'experience') {
-          const matchedExp = expEntries.find(e => e.desc.includes(kwLower));
+          const matchedExp = expEntries.find(e => term.test(e.desc));
           if (matchedExp) {
             status = 'match';
             evidence = `Matched in Experience: ${matchedExp.title}`;
@@ -103,11 +111,10 @@ export function GapHeatmap() {
             if (partialWord) {
               status = 'partial';
               evidence = `Partial keyword match ("${partialWord}") found in Experience`;
-              kwHasAnyMatch = true;
             }
           }
         } else if (r.id === 'education') {
-          if (eduText.includes(kwLower)) {
+          if (term.test(eduText)) {
             status = 'match';
             evidence = `Matched in Education or Certification background`;
             kwHasAnyMatch = true;
@@ -159,6 +166,8 @@ export function GapHeatmap() {
     setTimeout(() => setCopiedSkill(null), 2000);
   };
 
+  if (isError) return null;
+
   if (isKwLoading || isProfLoading) {
     return (
       <Card className="p-8 glass-card rounded-2xl border border-border/40 text-center text-muted-foreground space-y-3">
@@ -186,7 +195,7 @@ export function GapHeatmap() {
             <div className="flex items-center gap-2">
               <CardTitle className="text-sm font-bold font-heading text-foreground">Skill Gap Heatmap Matrix</CardTitle>
               <Badge variant="outline" className="text-[10px] font-semibold bg-indigo-500/10 text-indigo-300 border-indigo-500/20">
-                Target: {activeTitle || "Software Engineer"}
+                {activeTitle} · {activeLocation || "All locations"}
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground mt-1">
@@ -197,7 +206,7 @@ export function GapHeatmap() {
           {/* Metric Badge */}
           <div className="flex items-center gap-3">
             <div className="text-right">
-              <div className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Market Alignment</div>
+              <div className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Keyword coverage</div>
               <div className="text-xl font-extrabold font-heading text-emerald-400">
                 {matrixData.matchRate}%
               </div>

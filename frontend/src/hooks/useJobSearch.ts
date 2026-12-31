@@ -2,20 +2,24 @@ import { useQuery, useMutation } from '@tanstack/react-query';
 import { jobsApi } from '@/services/jobsApi';
 import { analysisApi } from '@/services/analysisApi';
 
-export const useJobSearch = (title: string, location: string = 'remote', limit: number = 30) => {
-  return useQuery({
-    queryKey: ['jobs', title, location, limit],
-    queryFn: () => jobsApi.searchJobs(title, location, limit),
-    enabled: !!title
-  });
-};
+const searchOptions = (title: string, location: string, limit = 30) => ({
+  queryKey: ['jobs', title, location, limit],
+  queryFn: () => jobsApi.searchJobs(title, location, limit),
+  retry: false,
+  refetchOnWindowFocus: false,
+});
 
-export const useJobKeywords = (title: string) => {
-  return useQuery({
-    queryKey: ['keywords', title],
-    queryFn: () => jobsApi.getKeywords(title),
-    enabled: !!title
-  });
+export const useJobSearch = (title: string, location: string, limit = 30) =>
+  useQuery({ ...searchOptions(title, location, limit), enabled: !!title.trim() });
+
+export const useJobKeywords = (title: string, location: string) => {
+  // Observe the same search result. Independent keyword requests could race ingestion.
+  const query = useQuery({ ...searchOptions(title, location), enabled: false });
+  return {
+    data: query.isSuccess && !query.isFetching ? query.data.keywords : undefined,
+    isLoading: query.isFetching,
+    isError: query.isError,
+  };
 };
 
 export const useResumeSuggestion = () => {

@@ -36,8 +36,7 @@
       "name": "Get Career Settings",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [460, 300],
-      "onError": "continueErrorOutput"
+      "position": [460, 300]
     },
     {
       "parameters": {
@@ -81,7 +80,7 @@
     },
     {
       "parameters": {
-        "url": "=http://backend:8000/api/jobs/search?title={{ encodeURIComponent($json.target_roles) }}&limit=30",
+        "url": "=http://backend:8000/api/jobs/search?title={{ encodeURIComponent($json.target_roles) }}&limit=30&include_details=true&location={{ encodeURIComponent($('Get Career Settings').first().json.job_location || '') }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
@@ -92,28 +91,14 @@
       "name": "Search Jobs per Role",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1120, 240],
-      "onError": "continueErrorOutput"
-    },
-    {
-      "parameters": {
-        "url": "=http://backend:8000/api/jobs/keywords?title={{ encodeURIComponent($('Split by Role').item.json.target_roles) }}",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "options": {
-          "timeout": 15000
-        }
-      },
-      "id": "node-extract-keywords",
-      "name": "Extract JD Keywords",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [1340, 240],
-      "onError": "continueErrorOutput"
+      "position": [1120, 240]
     },
     {
       "parameters": {
         "url": "http://backend:8000/api/analysis/synthesis",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ target_role: $('Split by Role').item.json.target_roles }) }}",
@@ -125,8 +110,7 @@
       "name": "Synthesize Career Score",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1560, 240],
-      "onError": "continueErrorOutput"
+      "position": [1560, 240]
     },
     {
       "parameters": {
@@ -134,7 +118,7 @@
           "string": [
             {
               "name": "summary",
-              "value": "=Weekly job sync completed for role: {{ $('Split by Role').item.json.target_roles }}. Overall score: {{ $json.overall_score }}. Actions: {{ $json.weekly_actions?.length || 0 }} generated."
+              "value": "=Checked {{ $('Search Jobs per Role').item.json.checked_boards.length }} company boards with {{ $('Search Jobs per Role').item.json.failed_boards.length }} unavailable. Role: {{ $('Split by Role').item.json.target_roles }}. Overall score: {{ $json.overall }}. Actions: {{ $json.weekly_actions?.length || 0 }} generated."
             }
           ]
         }
@@ -223,11 +207,6 @@
       ]
     },
     "Search Jobs per Role": {
-      "main": [
-        [{ "node": "Extract JD Keywords", "type": "main", "index": 0 }]
-      ]
-    },
-    "Extract JD Keywords": {
       "main": [
         [{ "node": "Synthesize Career Score", "type": "main", "index": 0 }]
       ]

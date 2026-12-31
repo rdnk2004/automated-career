@@ -1,146 +1,143 @@
-import httpx
 import asyncio
+import html
 import json
 import re
-import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from urllib.parse import urlsplit
 
-# Path to the company registry located in backend/config/
+import httpx
+
 _REGISTRY_PATH = Path(__file__).resolve().parent.parent / "config" / "ats_companies.json"
+_BOARDS = {
+    "greenhouse": "https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true",
+    "lever": "https://api.lever.co/v0/postings/{token}?mode=json",
+    "ashby": "https://api.ashbyhq.com/posting-api/job-board/{token}",
+}
 
 
-def _strip_html(raw: str) -> str:
-    """Greenhouse/Ashby descriptions come back as HTML. Basic tag strip — good enough
-    for keyword extraction, not meant to preserve formatting."""
-    if not raw:
-        return ""
-    text = re.sub(r"<[^>]+>", " ", raw)
-    text = re.sub(r"\s+", " ", text)
-    return text.strip()
+@dataclass
+class BoardSearch:
+    jobs: list[dict] = field(default_factory=list)
+    checked_boards: list[str] = field(default_factory=list)
+    failed_boards: list[str] = field(default_factory=list)
+    board_ids: list[str] = field(default_factory=list)
+    truncated: bool = False
+
+
+def _normalize_post(provider: str, company: str, job: dict) -> dict:
+    if provider == "greenhouse":
+        title = job["title"]
+        location = (job.get("location") or {}).get("name")
+        description = job.get("content")
+        source = job.get("absolute_url")
+        kind = None
+        prefix = "gh"
+    elif provider == "lever":
+        title = job["text"]
+        categories = job.get("categories") or {}
+        location = categories.get("location")
+        description = job.get("descriptionPlain") or job.get("description")
+        source = job.get("hostedUrl")
+        kind = categories.get("commitment")
+        prefix = "lv"
+    else:
+        title = job["title"]
+        location = job.get("location")
+        description = job.get("descriptionPlain") or job.get("descriptionHtml")
+        source = job.get("jobUrl")
+        kind = job.get("employmentType")
+        prefix = "ab"
+
+    if source:
+        parsed = urlsplit(source)
+        if parsed.scheme != "https" or not parsed.hostname:
+            source = None
+    # Some Ashby postings only carry the URL. It is stable across refreshes.
+    identity = job.get("id") or source
+    if not identity or not isinstance(title, str) or not title.strip():
+        raise ValueError("Posting has no usable ID or title")
+    if not all(value is None or isinstance(value, str) for value in (source, location, kind, description)):
+        raise ValueError("Unexpected posting fields")
+
+    plain = re.sub(r"<[^>]+>", " ", html.unescape(description or ""))
+    return {
+        "indeed_id": f"{prefix}-{identity}",
+        "title": title,
+        "company": company,
+        "location": location,
+        "description": " ".join(plain.split()),
+        "salary_range": None,
+        "job_type": kind,
+        "source_url": source,
+    }
+
+
+def _matches(phrase: str, value: str | None) -> bool:
+    # "AI" must not match "retail", nor "York" match "Yorkshire".
+    return bool(re.search(r"(?<!\w)" + re.escape(phrase.strip()) + r"(?!\w)", value or "", re.I))
 
 
 class ATSService:
-    def __init__(self, registry_path: Optional[Path] = None):
+    def __init__(self, registry_path: Path | None = None):
         self.registry_path = registry_path or _REGISTRY_PATH
 
-    def _load_companies(self) -> List[Dict[str, str]]:
-        if not self.registry_path.exists():
-            return []
-        with open(self.registry_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data.get("companies", [])
+    def _load_companies(self) -> list[dict[str, str]]:
+        with open(self.registry_path, encoding="utf-8") as registry:
+            companies = json.load(registry)["companies"]
+        if not isinstance(companies, list) or any(not isinstance(entry, dict) for entry in companies):
+            raise ValueError("Invalid board registry")
+        return companies
 
-    # ---- Per-ATS fetchers -------------------------------------------------
+    async def _fetch(self, client: httpx.AsyncClient, company: dict) -> list[dict]:
+        provider = company["ats"]
+        token = company["board_token"]
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", token) or not company["name"].strip():
+            raise ValueError("Invalid board configuration")
+        response = await client.get(_BOARDS[provider].format(token=token))
+        response.raise_for_status()
+        payload = response.json()
+        jobs = payload if provider == "lever" else payload["jobs"]
+        if not isinstance(jobs, list):
+            raise ValueError("Invalid board response")
+        return [_normalize_post(provider, company["name"], job) for job in jobs]
 
-    async def _fetch_greenhouse(self, client: httpx.AsyncClient, company_name: str, board_token: str) -> List[Dict[str, Any]]:
-        url = f"https://boards-api.greenhouse.io/v1/boards/{board_token}/jobs"
-        try:
-            resp = await client.get(url, params={"content": "true"}, timeout=15)
-            resp.raise_for_status()
-        except httpx.HTTPError:
-            return []  # bad token, board down, etc. — skip, don't kill the whole sync
-
-        jobs = []
-        for job in resp.json().get("jobs", []):
-            jobs.append({
-                "indeed_id": f"gh-{job.get('id')}",
-                "title": job.get("title", ""),
-                "company": company_name,
-                "location": (job.get("location") or {}).get("name"),
-                "description": _strip_html(job.get("content", "")),
-                "salary_range": None,  # Greenhouse has no structured salary field on this endpoint
-                "job_type": None,
-                "source_url": job.get("absolute_url"),
-            })
-        return jobs
-
-    async def _fetch_lever(self, client: httpx.AsyncClient, company_name: str, board_token: str) -> List[Dict[str, Any]]:
-        url = f"https://api.lever.co/v0/postings/{board_token}"
-        try:
-            resp = await client.get(url, params={"mode": "json"}, timeout=15)
-            resp.raise_for_status()
-        except httpx.HTTPError:
-            return []
-
-        jobs = []
-        for job in resp.json():
-            categories = job.get("categories", {}) or {}
-            desc = job.get("descriptionPlain") or _strip_html(job.get("description", ""))
-            jobs.append({
-                "indeed_id": f"lv-{job.get('id')}",
-                "title": job.get("text", ""),
-                "company": company_name,
-                "location": categories.get("location"),
-                "description": desc,
-                "salary_range": None,
-                "job_type": categories.get("commitment"),
-                "source_url": job.get("hostedUrl"),
-            })
-        return jobs
-
-    async def _fetch_ashby(self, client: httpx.AsyncClient, company_name: str, board_token: str) -> List[Dict[str, Any]]:
-        url = f"https://api.ashbyhq.com/posting-api/job-board/{board_token}"
-        try:
-            resp = await client.get(url, timeout=15)
-            resp.raise_for_status()
-        except httpx.HTTPError:
-            return []
-
-        jobs = []
-        for job in resp.json().get("jobs", []):
-            jobs.append({
-                "indeed_id": f"ab-{job.get('id', uuid.uuid4())}",
-                "title": job.get("title", ""),
-                "company": company_name,
-                "location": job.get("location"),
-                "description": job.get("descriptionPlain") or _strip_html(job.get("descriptionHtml", "")),
-                "salary_range": None,
-                "job_type": job.get("employmentType"),
-                "source_url": job.get("jobUrl"),
-            })
-        return jobs
-
-    # ---- Public interface ---------------------------------------------
-
-    async def search_jobs(self, title: str, location: Optional[str] = None, limit: int = 30) -> List[Dict[str, Any]]:
-        """Fetches live postings from every registered company's ATS board, then
-        filters to those whose title matches the search term. This replaces the
-        old mocked Indeed search — same call signature, real data underneath."""
+    async def search_jobs(self, title: str, location: str | None = None, limit: int = 30) -> BoardSearch:
         companies = self._load_companies()
-        if not companies:
-            return []
+        result = BoardSearch()
+        async with httpx.AsyncClient(
+            headers={"User-Agent": "career-os/1.0"}, timeout=15,
+            limits=httpx.Limits(max_connections=5),
+        ) as client:
+            pages = await asyncio.gather(
+                *(self._fetch(client, company) for company in companies), return_exceptions=True
+            )
 
-        fetchers = {
-            "greenhouse": self._fetch_greenhouse,
-            "lever": self._fetch_lever,
-            "ashby": self._fetch_ashby,
-        }
-
-        all_jobs: List[Dict[str, Any]] = []
-        async with httpx.AsyncClient(headers={"User-Agent": "career-os/1.0"}) as client:
-            tasks = []
-            for c in companies:
-                fetch_fn = fetchers.get(c.get("ats"))
-                if fetch_fn is None:
+        seen = set()
+        urls = set()
+        for company, page in zip(companies, pages):
+            if isinstance(page, (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError)):
+                result.failed_boards.append(str(company.get("name") or "Unnamed board"))
+                continue
+            if isinstance(page, BaseException):
+                raise page
+            result.checked_boards.append(company["name"])
+            result.board_ids.append(f"{company['ats']}/{company['board_token']}")
+            for job in page:
+                if job["indeed_id"] in seen or not _matches(title, job["title"]):
                     continue
-                tasks.append(fetch_fn(client, c["name"], c["board_token"]))
-                # be polite to each ATS between requests
-                await asyncio.sleep(0.1)
-
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            for r in results:
-                if isinstance(r, list):
-                    all_jobs.extend(r)
-
-        # simple case-insensitive title + optional location filter
-        title_lower = title.lower()
-        filtered = [
-            j for j in all_jobs
-            if title_lower in j["title"].lower()
-            and (not location or (j.get("location") and location.lower() in j["location"].lower()))
-        ]
-        return filtered[:limit]
+                if location and not _matches(location, job["location"]):
+                    continue
+                if job["source_url"]:
+                    if job["source_url"] in urls:
+                        continue
+                    urls.add(job["source_url"])
+                seen.add(job["indeed_id"])
+                if len(result.jobs) == limit:
+                    result.truncated = True
+                    continue
+                result.jobs.append(job)
+        return result
 
 
 ats_service = ATSService()

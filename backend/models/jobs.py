@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Boolean, DateTime, UniqueConstraint, text
+from sqlalchemy import Column, Index, JSON, String, Integer, Boolean, DateTime, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.sql import func
 from database import Base
@@ -10,6 +10,7 @@ class JobListing(Base):
     indeed_id = Column(String, unique=True, nullable=False)
     title = Column(String, nullable=False)
     company = Column(String)
+    source_url = Column(String)
     location = Column(String)
     description = Column(String, nullable=False)
     salary_range = Column(String)
@@ -30,3 +31,19 @@ class JDKeyword(Base):
     __table_args__ = (
         UniqueConstraint('target_role', 'keyword', name='uq_jd_keywords_role_keyword'),
     )
+
+
+class JobMarketSample(Base):
+    """One immutable search observation. Legacy JDKeyword counts have no provenance."""
+    __tablename__ = "job_market_samples"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    target_role = Column(String, nullable=False)
+    location = Column(String, nullable=False)
+    checked_at = Column(DateTime(timezone=True), nullable=False)
+    boards = Column(JSON, nullable=False)
+    complete = Column(Boolean, nullable=False)
+    posting_ids = Column(JSON, nullable=False)
+    keywords = Column(JSON, nullable=False)
+
+    __table_args__ = (Index("ix_job_market_samples_role_time", "target_role", "checked_at"),)

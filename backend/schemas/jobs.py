@@ -13,6 +13,7 @@ class JobListingResponse(BaseModel):
     indeed_id: str
     title: str
     company: Optional[str] = None
+    source_url: Optional[str] = None
     location: Optional[str] = None
     description: str
     salary_range: Optional[str] = None
@@ -32,11 +33,20 @@ class JDKeywordResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+class JobSearchResult(BaseModel):
+    jobs: List[JobListingResponse]
+    keywords: List[JDKeywordResponse]
+    checked_boards: List[str]
+    failed_boards: List[str]
+    truncated: bool
+    checked_at: datetime
+
+
 class TrendKeywordItem(BaseModel):
     keyword: str
     current_frequency: int
     previous_frequency: int
-    velocity_percent: float
+    velocity_percent: Optional[float]
     is_technical: bool
     status: Literal['rising', 'stable', 'falling']
 
@@ -44,6 +54,8 @@ class JobTrendsResponse(BaseModel):
     target_role: str
     days: int
     total_analyzed: int
+    current_at: Optional[datetime] = None
+    previous_at: Optional[datetime] = None
     rising: List[TrendKeywordItem]
     stable: List[TrendKeywordItem]
     falling: List[TrendKeywordItem]
