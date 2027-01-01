@@ -123,11 +123,11 @@ class IndeedService:
     def extract_keywords(self, job_descriptions: List[str]) -> List[Dict[str, Any]]:
         """Count distinct postings mentioning a term, regardless of how often they repeat it."""
         counts = collections.Counter()
-        phrases = [term for term in self.technical_keywords if " " in term or "/" in term]
+        phrases = [term for term in self.technical_keywords if any(c in term for c in " /-")]
         for description in job_descriptions:
             text = description.lower()
             terms = {
-                word for word in re.findall(r"[a-z][a-z0-9]*(?:[./][a-z0-9]+)*(?:\+\+|#)?", text)
+                word for word in re.findall(r"[a-z][a-z0-9]*(?:[.][a-z0-9]+)*(?:\+\+|#)?", text)
                 if word in self.technical_keywords or (len(word) > 1 and word not in self.stopwords)
             }
             terms.update(term for term in phrases if re.search(r"\b" + re.escape(term) + r"\b", text))

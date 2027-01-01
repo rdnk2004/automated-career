@@ -13,6 +13,7 @@ from database import Base, get_db
 from main import app
 from models.jobs import JDKeyword, JobListing
 from services.ats_service import ats_service
+from services.indeed_service import indeed_service
 
 
 class LocalSession:
@@ -259,3 +260,9 @@ def test_new_market_trends_do_not_claim_percentage_change_from_zero(market):
     responses.update(unavailable=None)
     assert search(client, include_details=True).status_code == 200
     assert trends(client)["total_analyzed"] == 0
+
+
+def test_preserve_known_technical_terms_and_split_skills():
+    terms = indeed_service.extract_keywords(["Python/SQL and Docker/Kubernetes, scikit-learn, CI/CD and Node.js"])
+    assert {t["keyword"] for t in terms if t["is_technical"]} >= {
+        "python", "sql", "docker", "kubernetes", "scikit-learn", "ci/cd", "node.js"}
