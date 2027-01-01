@@ -29,16 +29,14 @@ export function RepoHealthBadge({
 
   let colorClass = 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
   let Icon = Trophy;
-  let tooltipText = `Resume Impact Score: ${score}/100. Flagship project with high technical depth and architectural complexity.`;
+  const tooltipText = `Project score ${score}/100${tier ? ` · ${tier}` : ''}. Check the assessment for supporting evidence.`;
 
   if (!isTier1 && isTier2) {
     colorClass = 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
     Icon = Sparkles;
-    tooltipText = `Resume Impact Score: ${score}/100. Strong supporting project demonstrating solid domain execution.`;
   } else if (!isTier1 && !isTier2) {
     colorClass = 'bg-amber-500/15 text-amber-300 border-amber-500/30';
     Icon = Code2;
-    tooltipText = `Resume Impact Score: ${score}/100. Auxiliary utility or practice script.`;
   }
 
   return (

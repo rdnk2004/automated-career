@@ -118,113 +118,37 @@ async def sync_repos_task(task_id: str):
             task_manager.fail_task(task_id, "GitHub sync failed. No changes saved. Check connectivity and GitHub access.")
 
 
-async def scan_batch_repos_task(task_id: str, repo_full_names: List[str]):
-    """Evaluate a specific batch of repos sequentially and update live progress."""
-    total = len(repo_full_names)
+async def scan_batch_repos_task(task_id: str, repo_full_names: List[str] | None = None):
+    """Count only committed scans. A failed transaction expires any loaded ORM rows."""
     async with AsyncSessionLocal() as db:
         try:
-            result = await db.execute(
-                select(GithubRepo).where(GithubRepo.is_private.is_(False), GithubRepo.full_name.in_(repo_full_names))
-            )
-            repos = result.scalars().all()
-            logger.info(f"Starting background portfolio evaluation for batch of {len(repos)} repositories")
-
-            for i, repo in enumerate(repos, 1):
+            query = select(GithubRepo.full_name).where(GithubRepo.is_private.is_(False))
+            if repo_full_names is not None:
+                query = query.where(GithubRepo.full_name.in_(repo_full_names))
+            names = (await db.execute(query)).scalars().all()
+            total = len(repo_full_names) if repo_full_names is not None else len(names)
+            scanned = 0
+            for i, name in enumerate(names):
+                task_manager.update_progress(
+                    task_id, completed_steps=i, current_item=name,
+                    message=f"Evaluating {name} ({i + 1}/{total})...",
+                )
                 try:
-                    task_manager.update_progress(
-                        task_id,
-                        completed_steps=i,
-                        current_item=repo.full_name,
-                        message=f"Evaluating resume worthiness for {repo.full_name} ({i}/{total})..."
-                    )
-                    code_info = await github_service.inspect_repo_code(repo.full_name)
-                    if code_info.get("has_readme"):
-                        repo.has_readme = True
-
-                    eval_data = await evaluate_portfolio_project(
-                        repo_data={"name": repo.name, "full_name": repo.full_name, "description": repo.description, "language": repo.language, "stars": repo.stars, "forks_count": repo.forks_count},
-                        file_tree=code_info.get("file_tree", ""),
-                        sample_code=code_info.get("sample_code", ""),
-                    )
-
-                    scan = RepoScan(
-                        repo_id=repo.id,
-                        health_score=eval_data["resume_score"],
-                        resume_score=eval_data["resume_score"],
-                        portfolio_tier=eval_data["portfolio_tier"],
-                        key_technologies=eval_data.get("key_technologies", []),
-                        architecture_summary=eval_data.get("architecture_summary", ""),
-                        resume_bullets=eval_data.get("resume_bullets", []),
-                        recommendation_reason=eval_data.get("recommendation_reason", ""),
-                        production_readiness=eval_data.get("production_readiness", {}),
-                        has_gitignore=True,
-                        has_env_file=False,
-                    )
-                    db.add(scan)
-                    await db.commit()
-                except Exception as repo_err:
-                    logger.error(f"Failed to evaluate repository {repo.full_name}: {repo_err}")
+                    await evaluate_repo(EvaluateRepoRequest(repo_full_name=name), db)
+                    scanned += 1
+                except Exception as error:
                     await db.rollback()
+                    logger.error("Repository review failed (%s)", type(error).__name__)
 
-            task_manager.complete_task(task_id, result={"scanned_count": total})
-            logger.info("Finished background evaluation for batch of repositories")
-        except Exception as e:
-            logger.error(f"scan_batch_repos_task failed: {e}")
-            task_manager.fail_task(task_id, str(e))
+            task_manager.complete_task(task_id, result={"scanned_count": scanned, "requested_count": total})
+        except Exception as exc:
             await db.rollback()
+            logger.error("Batch review failed (%s)", type(exc).__name__)
+            task_manager.fail_task(task_id, "Could not complete repository review.")
 
 
 async def scan_all_repos_task(task_id: str):
-    """Evaluate all repos in DB sequentially."""
-    async with AsyncSessionLocal() as db:
-        try:
-            result = await db.execute(select(GithubRepo).where(GithubRepo.is_private.is_(False)))
-            repos = result.scalars().all()
-            total = len(repos)
-            logger.info(f"Starting background portfolio evaluation for all {total} repositories")
-
-            for i, repo in enumerate(repos, 1):
-                try:
-                    task_manager.update_progress(
-                        task_id,
-                        completed_steps=i,
-                        current_item=repo.full_name,
-                        message=f"Evaluating {repo.full_name} ({i}/{total})..."
-                    )
-                    code_info = await github_service.inspect_repo_code(repo.full_name)
-                    if code_info.get("has_readme"):
-                        repo.has_readme = True
-
-                    eval_data = await evaluate_portfolio_project(
-                        repo_data={"name": repo.name, "full_name": repo.full_name, "description": repo.description, "language": repo.language, "stars": repo.stars, "forks_count": repo.forks_count},
-                        file_tree=code_info.get("file_tree", ""),
-                        sample_code=code_info.get("sample_code", ""),
-                    )
-
-                    scan = RepoScan(
-                        repo_id=repo.id,
-                        health_score=eval_data["resume_score"],
-                        resume_score=eval_data["resume_score"],
-                        portfolio_tier=eval_data["portfolio_tier"],
-                        key_technologies=eval_data.get("key_technologies", []),
-                        architecture_summary=eval_data.get("architecture_summary", ""),
-                        resume_bullets=eval_data.get("resume_bullets", []),
-                        recommendation_reason=eval_data.get("recommendation_reason", ""),
-                        production_readiness=eval_data.get("production_readiness", {}),
-                        has_gitignore=True,
-                        has_env_file=False,
-                    )
-                    db.add(scan)
-                    await db.commit()
-                except Exception as repo_err:
-                    logger.error(f"Failed to evaluate {repo.full_name}: {repo_err}")
-                    await db.rollback()
-
-            task_manager.complete_task(task_id, result={"scanned_count": total})
-        except Exception as e:
-            logger.error(f"scan_all_repos_task failed: {e}")
-            task_manager.fail_task(task_id, str(e))
-            await db.rollback()
+    await scan_batch_repos_task(task_id)
 
 
 @router.get("/repos", response_model=List[GithubRepoResponse])

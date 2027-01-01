@@ -26,6 +26,9 @@ class SyncSession:
     async def commit(self):
         self.session.commit()
 
+    async def refresh(self, row):
+        self.session.refresh(row)
+
     async def rollback(self):
         self.session.rollback()
 
@@ -43,6 +46,7 @@ def db(monkeypatch):
         conn.connection.create_function("gen_random_uuid", 0, lambda: uuid4().hex)
         GithubRepo.__table__.create(conn)
         RepoScan.__table__.create(conn)
+        github.SuggestionLog.__table__.create(conn)
     with Session(engine) as session:
         session.add_all([
             GithubRepo(github_id=1, name="old", full_name="sample/old", has_readme=True,
@@ -148,3 +152,17 @@ async def test_full_refresh_retains_history_and_excludes_nonpublic_repos(db, mon
     assert not repo(db, 1).is_private
     assert repo(db, 2).is_private
     assert task["result"]["coverage"] == "public_and_collaborated"
+
+
+@pytest.mark.asyncio
+async def test_batch_only_counts_saved_scans_and_keeps_unchecked_flags_unknown(db, monkeypatch):
+    async def inspect(name):
+        return {"file_tree": "README.md", "sample_code": ""}
+
+    monkeypatch.setattr(github.github_service, "inspect_repo_code", inspect)
+    task_id = task_manager.create_task("batch", total_steps=2)
+    await github.scan_batch_repos_task(task_id, ["sample/old", "sample/missing"])
+    task = task_manager.get_task(task_id)
+    assert task["result"]["scanned_count"] == 1
+    saved = db.scalars(select(RepoScan).where(RepoScan.repo_id == repo(db, 1).id)).one()
+    assert saved.has_env_file is None and saved.has_gitignore is None
