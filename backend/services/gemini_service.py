@@ -51,8 +51,8 @@ class GeminiService:
                 "Try again with less input data."
             )
         except Exception as e:
-            logger.error(f"Gemini API call failed: {e}")
-            raise RuntimeError(f"AI generation failed: {e}") from e
+            logger.error("Gemini API call failed (%s)", type(e).__name__)
+            raise RuntimeError("AI generation failed") from e
 
     def parse_json_response(self, text: str) -> dict:
         """
@@ -88,10 +88,7 @@ class GeminiService:
             except json.JSONDecodeError:
                 pass
 
-        logger.error(
-            f"Failed to parse AI response as JSON. "
-            f"Raw text (first 500 chars): {text[:500]}"
-        )
+        logger.error("Failed to parse AI response as JSON")
         raise ValueError(
             "AI returned a response that could not be parsed as JSON. "
             "Try again or adjust the prompt."

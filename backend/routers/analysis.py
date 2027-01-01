@@ -1,21 +1,21 @@
-import json
 import logging
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, HTTPException, Depends, Request, Response, Query, UploadFile, File, Form
 from limiter import limiter
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
 from typing import List, Dict, Any, Optional
 
 from database import get_db
-from models.profile import UserProfile, ProfileSection
-from models.github import GithubRepo
-from models.jobs import JDKeyword
+from agents.evidence import EvidenceTooLong
+from services.career import (
+    MissingEvidence, describe_snapshot, market_context, metrics, profile_context,
+    public_projects, role_resume, sourced_scores,
+)
+from services.market import get_market_keywords
 from models.suggestions import SuggestionLog, CareerScoreSnapshot
 from schemas.analysis import (
     SuggestionSetResponse,
     CareerScoreResponse,
-    ResumeSuggestionResponse,
     ResumeDestroyerResponse,
     ScoreSnapshotItem,
     CareerScoreHistoryResponse,
@@ -37,15 +37,16 @@ router = APIRouter()
 # --- Request schemas with validation ---
 
 class LinkedInAnalysisRequest(BaseModel):
-    target_role: str = Field(..., min_length=1, max_length=200)
+    location: str | None = Field(None, max_length=200)
+    target_role: str = Field(..., min_length=1, max_length=200, pattern=r"\S")
 
-class ResumeAnalysisRequest(BaseModel):
-    resume_text: str = Field(..., min_length=10, max_length=50_000)
-    target_role: str = Field(..., min_length=1, max_length=200)
+class ResumeAnalysisRequest(LinkedInAnalysisRequest):
+    resume_text: str = Field(..., min_length=10, max_length=50_000, pattern=r"\S")
 
 class ResumeExportPDFRequest(BaseModel):
+    raw_text: str | None = Field(None, max_length=100_000, pattern=r"\S")
     name: Optional[str] = "Candidate"
-    target_role: str = Field(..., min_length=1, max_length=200)
+    target_role: str = Field(..., min_length=1, max_length=200, pattern=r"\S")
     contact: Optional[Dict[str, Optional[str]]] = Field(default_factory=dict)
     summary: Optional[str] = ""
     experience: Optional[List[Dict[str, Any]]] = Field(default_factory=list)
@@ -53,8 +54,8 @@ class ResumeExportPDFRequest(BaseModel):
     education: Optional[List[Dict[str, Any]]] = Field(default_factory=list)
     certifications: Optional[List[str]] = Field(default_factory=list)
 
-class SynthesisRequest(BaseModel):
-    target_role: str = Field(..., min_length=1, max_length=200)
+class SynthesisRequest(LinkedInAnalysisRequest):
+    pass
 
 
 async def save_suggestion_log(db: AsyncSession, suggestion_type: str, context: dict, suggestion: str):
@@ -74,92 +75,35 @@ async def save_suggestion_log(db: AsyncSession, suggestion_type: str, context: d
 @router.post("/linkedin", response_model=SuggestionSetResponse)
 @limiter.limit("5/minute")
 async def analyze_linkedin(request: Request, req: LinkedInAnalysisRequest, db: AsyncSession = Depends(get_db)):
-    res_prof = await db.execute(select(UserProfile))
-    profile = res_prof.scalars().first()
-    if not profile:
-        raise HTTPException(status_code=404, detail="Profile not found. Import your LinkedIn data first.")
-
-    res_sec = await db.execute(select(ProfileSection).where(ProfileSection.profile_id == profile.id))
-    sections = res_sec.scalars().all()
-
-    profile_data = {
-        "raw_data": profile.raw_data,
-        "sections": [{"type": s.section_type, "content": s.content} for s in sections]
-    }
-
-    res_kw = await db.execute(
-        select(JDKeyword)
-        .where(JDKeyword.target_role == req.target_role)
-        .order_by(JDKeyword.frequency.desc())
-        .limit(30)
-    )
-    jd_keywords = [kw.keyword for kw in res_kw.scalars().all()]
-
-    res_repo = await db.execute(
-        select(GithubRepo)
-        .where(GithubRepo.is_private == False)
-        .order_by(GithubRepo.stars.desc(), GithubRepo.last_pushed_at.desc().nullslast())
-        .limit(15)
-    )
-    db_repos = res_repo.scalars().all()
-    github_projects = [
-        {
-            "name": repo.name,
-            "full_name": repo.full_name,
-            "description": repo.description,
-            "language": repo.language,
-            "stars": repo.stars,
-        }
-        for repo in db_repos
-    ]
-
+    role = req.target_role.strip()
     try:
-        suggestion_set = await analyze_linkedin_agent(profile_data, req.target_role, jd_keywords, github_projects)
-    except (RuntimeError, ValueError) as e:
-        logger.error(f"LinkedIn analysis failed: {e}")
-        raise HTTPException(status_code=502, detail=f"AI analysis failed: {e}")
-
-    await save_suggestion_log(db, "linkedin", {"target_role": req.target_role}, json.dumps(suggestion_set.model_dump()))
-    return suggestion_set
+        profile = await profile_context(db)
+        keywords = await get_market_keywords(db, role, location=req.location)
+        projects = await public_projects(db)
+        review = await analyze_linkedin_agent(profile, role, keywords, projects)
+    except (MissingEvidence, EvidenceTooLong) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(502, "LinkedIn review unavailable. Retry the analysis.") from exc
+    await save_suggestion_log(db, "linkedin", {"target_role": role}, review.model_dump_json())
+    return review
 
 
 @router.post("/resume", response_model=ResumeDestroyerResponse)
 @limiter.limit("5/minute")
 async def analyze_resume(request: Request, req: ResumeAnalysisRequest, db: AsyncSession = Depends(get_db)):
-    res_kw = await db.execute(
-        select(JDKeyword)
-        .where(JDKeyword.target_role == req.target_role)
-        .order_by(JDKeyword.frequency.desc())
-        .limit(30)
-    )
-    jd_keywords = [kw.keyword for kw in res_kw.scalars().all()]
-
-    res_repo = await db.execute(
-        select(GithubRepo)
-        .where(GithubRepo.is_private == False)
-        .order_by(GithubRepo.stars.desc(), GithubRepo.last_pushed_at.desc().nullslast())
-        .limit(15)
-    )
-    db_repos = res_repo.scalars().all()
-    github_projects = [
-        {
-            "name": repo.name,
-            "full_name": repo.full_name,
-            "description": repo.description,
-            "language": repo.language,
-            "stars": repo.stars,
-        }
-        for repo in db_repos
-    ]
-
+    role = req.target_role.strip()
     try:
-        suggestion = await analyze_resume_agent(req.resume_text, req.target_role, jd_keywords, github_projects)
-    except (RuntimeError, ValueError) as e:
-        logger.error(f"Resume analysis failed: {e}")
-        raise HTTPException(status_code=502, detail=f"AI analysis failed: {e}")
-
-    await save_suggestion_log(db, "resume", {"target_role": req.target_role}, json.dumps(suggestion.model_dump()))
-    return suggestion
+        sample, keywords = await market_context(db, role, req.location)
+        projects = await public_projects(db)
+        review = await analyze_resume_agent(req.resume_text, role, keywords, projects)
+    except (MissingEvidence, EvidenceTooLong) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(502, "Resume review unavailable. Retry the analysis.") from exc
+    await save_suggestion_log(db, "resume", {"target_role": role, "market_sample_id": str(sample.id)},
+                              review.model_dump_json())
+    return review
 
 
 @router.post("/resume/upload", response_model=ParsedResumeResponse)
@@ -212,44 +156,43 @@ async def export_resume_pdf(request: Request, req: ResumeExportPDFRequest):
 @router.post("/synthesis", response_model=CareerScoreResponse)
 @limiter.limit("5/minute")
 async def analyze_synthesis(request: Request, req: SynthesisRequest, db: AsyncSession = Depends(get_db)):
-    res_prof = await db.execute(select(UserProfile))
-    profile = res_prof.scalars().first()
-    profile_data = {"summary": profile.summary} if profile else {}
+    role = req.target_role.strip()
+    try:
+        cv = await role_resume(db, role)
+        profile = await profile_context(db)
+        projects = await public_projects(db)
+        if not projects:
+            raise MissingEvidence("Sync public repositories before running the audit.")
+        sample, keywords = await market_context(db, role, req.location)
+        score = await synthesize_agent(profile, projects, keywords, role, cv.raw_text)
+    except (MissingEvidence, EvidenceTooLong) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(502, "Career audit unavailable. No new estimate was saved.") from exc
 
-    res_repo = await db.execute(select(GithubRepo).order_by(GithubRepo.stars.desc()).limit(5))
-    repos_data = [{"name": r.name, "stars": r.stars} for r in res_repo.scalars().all()]
-
-    res_kw = await db.execute(
-        select(JDKeyword)
-        .where(JDKeyword.target_role == req.target_role)
-        .order_by(JDKeyword.frequency.desc())
-        .limit(20)
+    context = {
+        "resume_id": str(cv.id), "resume_title": cv.title, "resume_updated_at": cv.updated_at.isoformat(),
+        "market_sample_id": str(sample.id), "market_location": sample.location,
+        "weekly_actions": score.weekly_actions,
+    }
+    snapshot = CareerScoreSnapshot(
+        linkedin_score=score.linkedin, github_score=score.github, resume_match_score=score.resume,
+        overall_score=score.overall, target_role=role, audit_context=context,
+        snapshotted_at=datetime.now(timezone.utc),
     )
-    jd_keywords = [kw.keyword for kw in res_kw.scalars().all()]
+    db.add(snapshot)
+    db.add(SuggestionLog(suggestion_type="synthesis", context={"target_role": role, **context},
+                         suggestion=score.model_dump_json()))
+    # Log and snapshot must succeed together before clients display a saved audit.
+    await db.commit()
+    await db.refresh(snapshot)
+    return describe_snapshot(snapshot)
 
-    try:
-        career_score = await synthesize_agent(profile_data, repos_data, jd_keywords, req.target_role)
-    except (RuntimeError, ValueError) as e:
-        logger.error(f"Synthesis failed: {e}")
-        raise HTTPException(status_code=502, detail=f"AI synthesis failed: {e}")
 
-    # Save snapshot defensively
-    try:
-        snapshot = CareerScoreSnapshot(
-            linkedin_score=career_score.linkedin,
-            github_score=career_score.github,
-            resume_match_score=career_score.resume,
-            overall_score=career_score.overall,
-            target_role=req.target_role
-        )
-        db.add(snapshot)
-        await db.commit()
-    except Exception as e:
-        await db.rollback()
-        logger.error(f"Failed to save career score snapshot: {e}")
-
-    await save_suggestion_log(db, "synthesis", {"target_role": req.target_role}, json.dumps(career_score.model_dump()))
-    return career_score
+@router.get("/latest", response_model=CareerScoreResponse | None)
+async def latest_score(target_role: str, db: AsyncSession = Depends(get_db)):
+    row = (await db.execute(sourced_scores(target_role).limit(1))).scalars().first()
+    return describe_snapshot(row) if row else None
 
 
 @router.get("/history", response_model=CareerScoreHistoryResponse)
@@ -261,26 +204,9 @@ async def get_score_history(
 ):
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     
-    query = select(CareerScoreSnapshot).where(CareerScoreSnapshot.snapshotted_at >= cutoff)
-    if target_role:
-        query = query.where(CareerScoreSnapshot.target_role == target_role)
-    query = query.order_by(CareerScoreSnapshot.snapshotted_at.asc()).limit(limit)
-
+    query = sourced_scores(target_role).where(CareerScoreSnapshot.snapshotted_at >= cutoff).limit(limit)
     result = await db.execute(query)
-    rows = result.scalars().all()
-
-    snapshots = [
-        ScoreSnapshotItem(
-            id=row.id,
-            snapshotted_at=row.snapshotted_at,
-            linkedin_score=row.linkedin_score or 0,
-            github_score=row.github_score or 0,
-            resume_match_score=row.resume_match_score or 0,
-            overall_score=row.overall_score or 0,
-            target_role=row.target_role
-        )
-        for row in rows
-    ]
+    snapshots = [ScoreSnapshotItem.model_validate(row) for row in reversed(result.scalars().all())]
 
     return CareerScoreHistoryResponse(
         target_role=target_role,
@@ -295,55 +221,4 @@ async def get_career_metrics(
     target_role: Optional[str] = Query(None, description="Target career role"),
     db: AsyncSession = Depends(get_db)
 ):
-    query = select(CareerScoreSnapshot)
-    if target_role:
-        query = query.where(CareerScoreSnapshot.target_role == target_role)
-    query = query.order_by(CareerScoreSnapshot.snapshotted_at.desc()).limit(10)
-
-    result = await db.execute(query)
-    snapshots = result.scalars().all()
-
-    if not snapshots:
-        return CareerMetricsResponse(
-            current_overall=0,
-            previous_overall=0,
-            delta_7d=0,
-            current_linkedin=0,
-            current_github=0,
-            current_resume=0,
-            best_dimension="None",
-            target_role=target_role,
-            market_benchmark_gap=85,
-            snapshotted_at=None
-        )
-
-    latest = snapshots[0]
-    current_overall = latest.overall_score or 0
-    current_linkedin = latest.linkedin_score or 0
-    current_github = latest.github_score or 0
-    current_resume = latest.resume_match_score or 0
-
-    previous_overall = snapshots[-1].overall_score or current_overall if len(snapshots) > 1 else current_overall
-    delta_7d = current_overall - previous_overall
-
-    dims = [
-        ("LinkedIn", current_linkedin),
-        ("GitHub Portfolio", current_github),
-        ("Resume Match", current_resume)
-    ]
-    best_dimension = max(dims, key=lambda d: d[1])[0] if any(d[1] > 0 for d in dims) else "Balanced"
-
-    market_benchmark_gap = max(0, 85 - current_overall)
-
-    return CareerMetricsResponse(
-        current_overall=current_overall,
-        previous_overall=previous_overall,
-        delta_7d=delta_7d,
-        current_linkedin=current_linkedin,
-        current_github=current_github,
-        current_resume=current_resume,
-        best_dimension=best_dimension,
-        target_role=target_role or latest.target_role,
-        market_benchmark_gap=market_benchmark_gap,
-        snapshotted_at=latest.snapshotted_at
-    )
+    return await metrics(db, target_role)

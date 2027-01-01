@@ -55,7 +55,7 @@ async def save_search(db: AsyncSession, title: str, location: str | None, result
     )
 
 
-async def _latest(db: AsyncSession, title: str, location: str | None) -> JobMarketSample | None:
+async def latest_sample(db: AsyncSession, title: str, location: str | None) -> JobMarketSample | None:
     query = select(JobMarketSample).where(JobMarketSample.target_role == title.strip().casefold())
     if location is not None:
         query = query.where(JobMarketSample.location == location.strip().casefold())
@@ -66,7 +66,7 @@ async def _latest(db: AsyncSession, title: str, location: str | None) -> JobMark
 async def measured_keywords(
     db: AsyncSession, title: str, location: str | None, is_technical: bool | None, limit: int,
 ) -> list[JDKeywordResponse]:
-    sample = await _latest(db, title, location)
+    sample = await latest_sample(db, title, location)
     return _keyword_rows(sample, is_technical, limit) if sample else []
 
 
@@ -83,7 +83,7 @@ async def measured_trends(
 ) -> JobTrendsResponse:
     """Compare posting counts on two observed days with the same search and complete coverage."""
     report = JobTrendsResponse(target_role=title, days=days, total_analyzed=0, rising=[], stable=[], falling=[])
-    latest = await _latest(db, title, location)
+    latest = await latest_sample(db, title, location)
     if not latest or not latest.complete:
         return report
 

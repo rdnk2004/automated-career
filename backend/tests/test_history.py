@@ -12,6 +12,7 @@ def test_get_metrics_empty_db():
     mock_db = AsyncMock()
     mock_result = MagicMock()
     mock_result.scalars.return_value.all.return_value = []
+    mock_result.scalars.return_value.first.return_value = None
     mock_db.execute.return_value = mock_result
 
     app.dependency_overrides[get_db] = lambda: mock_db
@@ -21,8 +22,9 @@ def test_get_metrics_empty_db():
         data = response.json()
         assert "current_overall" in data
         assert "delta_7d" in data
-        assert data["current_overall"] == 0
-        assert data["market_benchmark_gap"] == 85
+        assert data["current_overall"] is None
+        assert data["delta_7d"] is None
+        assert data["market_benchmark_gap"] is None
     finally:
         app.dependency_overrides.clear()
 
@@ -30,6 +32,7 @@ def test_get_history_empty_db():
     mock_db = AsyncMock()
     mock_result = MagicMock()
     mock_result.scalars.return_value.all.return_value = []
+    mock_result.scalars.return_value.first.return_value = None
     mock_db.execute.return_value = mock_result
 
     app.dependency_overrides[get_db] = lambda: mock_db

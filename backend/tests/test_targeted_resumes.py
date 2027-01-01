@@ -54,7 +54,7 @@ async def test_resume_destroyer_agent_parsing():
         mock_gen.return_value = mock_gemini_json
 
         res = await analyze_resume_agent(
-            resume_text="AI Engineer with experience building systems.",
+            resume_text="AI Engineer. Worked on AI systems. Handled 5k queries/day and reduced research latency by 45%.",
             target_role="AI Engineer",
             jd_keywords=["Python", "FastAPI", "Vector DB"],
             github_repos=[{"name": "NyayaSetu-Multi-Agent", "full_name": "rdnk2004/NyayaSetu-Multi-Agent", "stars": 3}]
