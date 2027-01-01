@@ -1,11 +1,16 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from typing import Annotated
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 from uuid import UUID
 
+Score = Annotated[int, Field(strict=True, ge=0, le=100)]
+Factor = Annotated[float, Field(ge=1, le=10, strict=True, allow_inf_nan=False)]
+
+
 class SectionScore(BaseModel):
     section_type: str
-    score: int
+    score: Score
     reasoning: Optional[str] = None
 
 class KeywordGap(BaseModel):
@@ -65,7 +70,7 @@ class ContentStrategyIdea(BaseModel):
 
 
 class SuggestionSetResponse(BaseModel):
-    profile_score: int = 78
+    profile_score: Score
     headline_alternatives: List[HeadlineAlternative] = []
     visual_presence: Optional[VisualPresenceGuidance] = None
     about_rewrite: Optional[str] = None
@@ -88,14 +93,17 @@ class SuggestionSetResponse(BaseModel):
     rewrites: List[BulletRewrite] = []
 
 class CareerScoreResponse(BaseModel):
-    linkedin: int
-    github: int
-    resume: int
-    overall: int
-    weekly_actions: List[str]
+    linkedin: Score
+    github: Score
+    resume: Score
+    overall: Score
+    weekly_actions: List[Annotated[str, Field(pattern=r"\S")]] = Field(min_length=3, max_length=3)
+    snapshotted_at: Optional[datetime] = None
+    resume_title: Optional[str] = None
+    market_location: Optional[str] = None
 
 class ResumeSuggestionResponse(BaseModel):
-    match_score: int
+    match_score: Score
     gap_keywords: List[KeywordGap]
     bullet_rewrites: List[BulletRewrite]
     evidence_refs: List[str]
@@ -118,15 +126,15 @@ class CareerScoreHistoryResponse(BaseModel):
     snapshots: List[ScoreSnapshotItem]
 
 class CareerMetricsResponse(BaseModel):
-    current_overall: int
-    previous_overall: int
-    delta_7d: int
-    current_linkedin: int
-    current_github: int
-    current_resume: int
+    current_overall: Optional[int]
+    previous_overall: Optional[int]
+    delta_7d: Optional[int]
+    current_linkedin: Optional[int]
+    current_github: Optional[int]
+    current_resume: Optional[int]
     best_dimension: str
     target_role: Optional[str] = None
-    market_benchmark_gap: int
+    market_benchmark_gap: Optional[int] = None
     snapshotted_at: Optional[datetime] = None
 
 class ParsedResumeResponse(BaseModel):
@@ -145,7 +153,7 @@ class ParsedResumeResponse(BaseModel):
 
 class SectionBsFactor(BaseModel):
     section_name: str
-    bs_factor: float
+    bs_factor: Factor
     critique: str
 
 
@@ -167,8 +175,8 @@ class CompetitiveAnalysis(BaseModel):
 
 
 class ResumeDestroyerResponse(BaseModel):
-    match_score: int
-    overall_bs_factor: float
+    match_score: Score
+    overall_bs_factor: Factor
     section_bs_factors: List[SectionBsFactor] = []
     critical_flaws: List[str] = []
     ats_red_flags: List[str] = []
@@ -206,6 +214,13 @@ class TargetedResumeResponse(BaseModel):
     match_score: Optional[int] = None
     bs_factor: Optional[float] = None
     last_analysis: Optional[Dict[str, Any]] = None
+
+    @model_validator(mode="after")
+    def hide_unsourced_reviews(self):
+        if not self.last_analysis or not self.last_analysis.get("market_sample_id"):
+            self.last_analysis = self.match_score = self.bs_factor = None
+        return self
+
     is_primary: bool = False
     created_at: datetime
     updated_at: datetime

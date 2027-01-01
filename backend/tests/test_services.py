@@ -7,7 +7,7 @@ def test_ats_companies_registry_loaded():
     """Verify that ATS service successfully resolves and loads companies from backend/config/ats_companies.json."""
     companies = ats_service._load_companies()
     assert isinstance(companies, list)
-    assert len(companies) > 0, "ATS registry should contain registered companies"
+    assert len({(c["ats"], c["board_token"]) for c in companies}) == len(companies) >= 2
     first = companies[0]
     assert "name" in first
     assert "ats" in first

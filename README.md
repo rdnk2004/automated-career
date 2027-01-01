@@ -10,46 +10,45 @@
 [![Tailwind CSS](https://img.shields.io/badge/TailwindCSS-v3.4-38B2AC.svg?logo=tailwind-css&logoColor=white)](https://tailwindcss.com)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1.svg?logo=postgresql&logoColor=white)](https://postgresql.org)
 [![Gemini](https://img.shields.io/badge/Gemini-3.6%20Flash-4285F4.svg?logo=google&logoColor=white)](https://ai.google.dev)
-[![Tests](https://img.shields.io/badge/Tests-27%20Passed-10B981.svg?logo=pytest&logoColor=white)](https://pytest.org)
 [![License](https://img.shields.io/badge/License-Custom%20Non--Commercial-F59E0B.svg)](LICENSE)
 
 ---
 
 ## 🌟 Overview
 
-**Career OS** connects LinkedIn profile data, GitHub portfolio repositories, and live job market postings through a unified AI layer powered by **Gemini 3.6 Flash**. It is engineered as **personal tooling for a single user (RDNK)** with $0-cost self-hosted deployment, zero telemetry leaks, and non-generic artisanal frontend craft.
+**Career OS** is a self-hosted workspace for one person. It connects LinkedIn exports, public GitHub repositories, saved resumes and job descriptions. Running an AI review sends selected evidence to the configured Gemini service. Review generated text before using it.
 
 ---
 
 ## 💡 Key Features & Studio Workspaces
 
 ### 1. 📊 Executive Dashboard & Intelligence Engine
-* **Historical Trajectory Telemetry**: Real PostgreSQL-backed time-series area charts (`1W`, `1M`, `3M`, `All`) powered by `/api/analysis/history` with benchmark readiness thresholds (85%).
-* **Growth Velocity Metrics**: Real-time rolling 7-day progress indicator (`+6 pts this week`), best dimension detector, and interview benchmark gap analysis.
-* **Animated Radial Meters**: Custom SVG radial score gauges with color-coded status badges (`Optimal`, `Good`, `Action Needed`).
-* **Weekly Priority Router**: Persisted weekly high-impact action recommendations with 1-click studio deep links and completion celebration states.
+* **Career audits** use your LinkedIn profile, recent public projects, a saved resume for the target role and keywords from a matching job search. If multiple resumes match, select one primary resume.
+* **Saved estimates** identify the resume, market and audit time. Opening the dashboard reads the latest saved result without calling Gemini. Missing inputs and failed reviews leave previous estimates intact.
+* **Score history** shows recorded estimates. A seven-day change requires an audit for the same role and location on the corresponding UTC date.
+* **Weekly actions** are saved with the audit. Checklist progress stays tied to that role and audit.
 
 ### 2. 💼 LinkedIn Studio & 4-Pillar AI Intelligence
 * **Hierarchical Domain Structure**: Reorganized into primary category sections (Headline & Location, Summary / About, Work Experience, Education, Certifications & Licenses, Technical Projects, Technical Skills, Volunteering, Awards, Languages).
 * **Nested Unwrappable Sub-Sections**: Accordion unwrapping for individual Certifications, Projects, Work Experience roles, and Education entries (unwrapping reveals issuing authority, issue dates, project architecture descriptions, repo links, and direct inline editors).
 * **Dynamic Empty Section Omission**: Automatic filtering of sections without data for a clean, uncluttered, full-width workspace.
 * **4-Pillar Categorized AI Intelligence Studio**:
-  1. *Profile Components*: 3–5 optimized headline alternatives, visual presence guidance, executive summary rewrite, and quantified experience bullets.
-  2. *GitHub Project Injections*: Automatic AI matching of your top GitHub repos into LinkedIn featured projects with bullet formulations.
-  3. *Strategic Insights*: 20–30 target industry keywords and phased 30/60/90 day growth roadmaps.
-  4. *Content & Benchmarks*: Viral technical thought leadership post hooks and competitive positioning.
+  1. *Profile components* include suggested headlines, an About draft and experience edits.
+  2. *Project suggestions* reference synced public repositories.
+  3. *Keyword gaps* are limited to terms observed in the job sample.
+  4. *Content ideas* include draft topics and next steps for review.
 * **On-Demand Collapsible AI Workspace**: Full-width profile workspace by default, with side-by-side split toggle on demand.
-* **Drag-and-Drop ZIP Importer**: Automated parser for LinkedIn data export archives (`.zip`) with extraction of positions, education, skills, certifications, projects, volunteer, awards, and languages.
+* **ZIP import** validates the LinkedIn archive before updating the profile and preserves sections omitted from partial exports.
 
 ### 3. 📄 Resume Vault & "The Resume Destroyer" AI
 * **Multi-Resume Role Vault**: Store and manage multiple resumes tailored for different target roles (e.g. AI Engineer, Systems Architect, ML Ops), with 1-click **Primary** star designation.
-* **The Resume Destroyer AI Engine**: 20+ year veteran hiring manager persona evaluating:
+* **Resume reviews** use the selected document and matching job descriptions. The review can include
   * **BS Factor (1–10)**: Strict metric detecting fluff, buzzwords, and vague claims.
   * **Brutal Hiring Verdict**: Candid, unvarnished gatekeeper critique.
-  * **PAR Rewrites**: Converts weak lines into Problem-Action-Result quantified bullets.
+   * **Bullet rewrites** for review against your actual work.
   * **GitHub Project Recommendations**: Pinpoints exactly which GitHub repositories to include as high-impact showcase projects.
 * **Spatial PDF Ingestion Scraper**: High-precision layout-aware PDF text extraction (`pypdf` layout mode) + Gemini 3.6 Flash structured parsing + drag-and-drop upload modal.
-* **ATS Compliant PDF Exporter**: Compiles a single-column, ATS-compliant PDF resume formatted with ReportLab typography (0.5-inch margins, Helvetica) ready for submission.
+* **PDF export** uses the text currently in the editor. It leaves suggested edits and missing skills out unless you add them yourself.
 
 ### 4. 🛡️ GitHub Portfolio & Security Suite
 * **Portfolio Health Table**: Interactive data grid with column sorting (Name, Stars, Language, Last Pushed, Health Score), multi-dimensional search filters, and status pills.
@@ -60,15 +59,15 @@
 * **Async Task Telemetry**: Real-time background task tracking and polling via `/api/tasks/{task_id}`.
 
 ### 5. 🔍 Job Market & Keyword Intelligence
-* **Market Search Radar**: Dual input queries for target role and location (`Remote`, hybrid), quick-role selector chips, and live scraped JD counters.
-* **Top 50 JD Keyword Cloud**: Dynamic font scaling with frequency badges and category filtering (`All`, `Technical`, `Domain`).
+* **Search scope** covers the public boards configured in `backend/config/ats_companies.json`. The default list contains Razorpay, GitLab, Grafana Labs and Stripe. Search by role and location, or leave location blank for all locations. Check the source posting before applying.
+* **Coverage** includes checked and unavailable boards and whether results were truncated. Keyword counts measure distinct postings that mention each term.
 * **Skill Gap Heatmap Matrix**: Correlates candidate profile skills, GitHub repos, work experience, and education against top 15 target market keywords with match rate indicators and hover evidence popovers.
-* **Keyword Demand Trends**: Identifies rising, stable, and falling skills across your target industry.
+* **Keyword trends** compare complete samples with the same role, location and boards on two observed dates. Missing comparisons yield no trend.
 
 ### 6. ⚙️ System Settings & Diagnostic Command Center
-* **API Service Connections**: Live credential status indicators for Google Gemini 3.6 Flash (`gemini-3.6-flash`), GitHub PAT (with scope checklist), and Indeed/ATS scrapers.
+* **Service settings** show credential configuration and the configured boards. A configured key can still fail when used.
 * **Target Roles Portfolio Manager**: Interactive role management chips with Enter key support and 1-click active default workspace role switching.
-* **n8n Automation Engine**: Live workflow schedule monitor for `Nightly GitHub Sync`, `Weekly Market Analysis`, and `LinkedIn Trigger Sync` with direct console deep links.
+* **n8n health** reports whether the service responds. Check individual workflow activation in n8n.
 * **Transactional Data Reset**: Accessible confirmation modal to safely purge cached snapshots, suggestion logs, or background tasks via ACID transactions.
 
 ### 7. 🎨 High-Craft Design System & Architecture
@@ -154,18 +153,19 @@
 * `GET /api/resumes/{id}` — Fetch specific targeted resume details.
 * `PUT /api/resumes/{id}` — Update resume content or target role.
 * `DELETE /api/resumes/{id}` — Delete a targeted resume.
-* `POST /api/resumes/{id}/primary` — Set resume as primary active default.
+* `POST /api/resumes/{id}/set-primary` — Select the primary resume for its role.
 * `POST /api/resumes/upload` — Direct PDF/TXT/MD multipart upload with spatial extraction.
-* `POST /api/resumes/{id}/analyze` — Run "The Resume Destroyer" AI audit on specific resume.
+* `POST /api/resumes/{id}/destroyer?location=Kochi` — Review the saved document against a specific market.
 
 ### Analysis & AI (`/api/analysis`)
-* `GET /api/analysis/history` — Query historical score snapshot time series (`?days=30&target_role=...`).
-* `GET /api/analysis/metrics` — Calculate 7-day growth velocity delta, best dimension, and benchmark gap.
-* `POST /api/analysis/synthesis` — Execute multi-source career score synthesis and top 3 weekly actions.
+* `GET /api/analysis/latest?target_role=...` — Read the last saved estimate or null.
+* `GET /api/analysis/history` — Read sourced audit history (`?days=30&target_role=...`).
+* `GET /api/analysis/metrics` — Read the highest scoring dimension and seven-day change when available.
+* `POST /api/analysis/synthesis` — Run an audit with `target_role` and optional `location`. Omit location to use the latest search for that role. An empty string selects the all-locations search.
 * `POST /api/analysis/linkedin` — Run 4-pillar categorized LinkedIn gap analysis and rewrite generation.
 * `POST /api/analysis/resume` — Analyze resume text against target role and top JD keywords.
 * `POST /api/analysis/resume/upload` — Ingest binary PDF/TXT resume and return structured section JSON.
-* `POST /api/analysis/resume/export-pdf` — Compile single-column ATS-compliant PDF resume.
+* `POST /api/analysis/resume/export-pdf` — Render the submitted resume text as a single-column PDF.
 
 ### GitHub Portfolio (`/api/github`)
 * `GET /api/github/repos` — Fetch portfolio repositories with latest security scans (`?health=...`).
@@ -178,14 +178,14 @@
 * `GET /api/github/tasks/{task_id}` — Poll background task progress.
 
 ### Job Market (`/api/jobs`)
-* `GET /api/jobs/search` — Query live ATS listings with automatic database and keyword caching.
-* `GET /api/jobs/keywords` — Fetch top market keywords ordered by frequency (`?is_technical=...`).
-* `GET /api/jobs/trends` — Keyword demand velocity engine (`rising`, `stable`, `falling` skills).
+* `GET /api/jobs/search?title=Engineer&location=India&include_details=true` — Return matching jobs, coverage and keywords. Omit `include_details` for a list of jobs only.
+* `GET /api/jobs/keywords?title=Engineer&location=India` — Get keywords from this market’s latest search.
+* `GET /api/jobs/trends?title=Engineer&location=India&days=30` — Compare keyword counts with a complete sample 30 days earlier.
 
 ### System & Settings (`/api/settings` & `/api/tasks`)
 * `GET /api/settings` — Get system integration status and active target roles.
 * `PUT /api/settings` — Update target career roles portfolio.
-* `GET /api/settings/n8n-status` — Check live connectivity and schedules of n8n automation engine.
+* `GET /api/settings/n8n-status` — Check n8n service health.
 * `POST /api/settings/reset` — Transactionally purge cached score snapshots, suggestions, or task states.
 * `GET /api/tasks/{task_id}` — Global background task status polling endpoint.
 
@@ -212,7 +212,7 @@ career-os/
 │   ├── routers/                 # Route handlers (analysis, github, jobs, profile, settings, resumes)
 │   ├── services/                # Business logic (ats, github, gemini, indeed, linkedin, pdf, resume_parser, task_manager)
 │   ├── agents/                  # Prompt-heavy AI processing engines (linkedin, github, resume, synthesis)
-│   ├── tests/                   # Pytest automated test suite (27 integration tests)
+│   ├── tests/                   # Pytest automated test suite
 │   └── requirements.txt         # Backend Python dependencies
 │
 ├── frontend/                    # Vite + React Client
@@ -272,6 +272,8 @@ docker compose up -d
 docker compose exec backend alembic upgrade head
 ```
 
+Revisions `004` and `005` add market samples and audit context. Existing records are retained. Run a fresh search and audit to populate the new views. If you use the weekly n8n workflow, update it from `n8n/workflows/weekly_job_sync.json` and check its credentials before enabling it. The template searches all locations and skips audits when there are no measured keywords.
+
 ### 4. Access the Workspaces
 * 🌐 **React Frontend Client**: [http://localhost:5173](http://localhost:5173)
 * 📖 **FastAPI Interactive Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
@@ -281,16 +283,17 @@ docker compose exec backend alembic upgrade head
 
 ## 🧪 Testing & Quality Assurance
 
-### Run Backend Unit & Integration Tests (27 Tests)
-```bash
+### Backend tests
+```powershell
 cd backend
-.\.venv\Scripts\python -m pytest -v
+.\venv\Scripts\python.exe -m pytest -q
 ```
 
-### Verify Frontend TypeScript & Production Bundle
-```bash
+### Frontend tests, lint, type check and production bundle
+```powershell
 cd frontend
-npx tsc --noEmit
+npm test
+npm run lint
 npm run build
 ```
 

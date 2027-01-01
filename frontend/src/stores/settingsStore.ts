@@ -6,15 +6,15 @@ interface SettingsStore {
   autoAudit: boolean;
   showEvidenceTags: boolean;
   preferredAtsFormat: 'standard' | 'modern' | 'minimal';
-  completedWeeklyActions: number[];
+  weeklyProgress: Record<string, { savedAt: string; completed: number[] }>;
 
   // Actions
   setTargetRole: (role: string) => void;
   setAutoAudit: (enabled: boolean) => void;
   setShowEvidenceTags: (show: boolean) => void;
   setPreferredAtsFormat: (format: 'standard' | 'modern' | 'minimal') => void;
-  toggleWeeklyAction: (index: number) => void;
-  clearCompletedWeeklyActions: () => void;
+  toggleWeeklyAction: (index: number, savedAt: string) => void;
+  clearCompletedWeeklyActions: (role?: string) => void;
 }
 
 export const useSettingsStore = create<SettingsStore>()(
@@ -24,7 +24,7 @@ export const useSettingsStore = create<SettingsStore>()(
       autoAudit: false,
       showEvidenceTags: true,
       preferredAtsFormat: 'standard',
-      completedWeeklyActions: [],
+      weeklyProgress: {},
 
       setTargetRole: (targetRole) =>
         set({ targetRole: targetRole.trim() }),
@@ -38,18 +38,25 @@ export const useSettingsStore = create<SettingsStore>()(
       setPreferredAtsFormat: (preferredAtsFormat) =>
         set({ preferredAtsFormat }),
 
-      toggleWeeklyAction: (index) =>
-        set((state) => {
-          const exists = state.completedWeeklyActions.includes(index);
-          return {
-            completedWeeklyActions: exists
-              ? state.completedWeeklyActions.filter((i) => i !== index)
-              : [...state.completedWeeklyActions, index],
-          };
+      // Keep one checklist per role. A new audit can recommend different actions
+      // at the same positions, so only restore the matching snapshot.
+      toggleWeeklyAction: (index, savedAt) =>
+        set(({ targetRole, weeklyProgress }) => {
+          const previous = weeklyProgress[targetRole];
+          const completed = previous?.savedAt === savedAt ? previous.completed : [];
+          const next = completed.includes(index)
+            ? completed.filter((i) => i !== index)
+            : [...completed, index];
+          return { weeklyProgress: { ...weeklyProgress, [targetRole]: { savedAt, completed: next } } };
         }),
 
-      clearCompletedWeeklyActions: () =>
-        set({ completedWeeklyActions: [] }),
+      clearCompletedWeeklyActions: (role) =>
+        set((state) => {
+          if (role === undefined) return { weeklyProgress: {} };
+          const weeklyProgress = { ...state.weeklyProgress };
+          delete weeklyProgress[role];
+          return { weeklyProgress };
+        }),
     }),
     {
       name: 'career-os-settings-storage',

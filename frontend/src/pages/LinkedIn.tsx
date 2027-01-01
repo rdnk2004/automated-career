@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils';
 export default function LinkedIn() {
   const { targetRole, setTargetRole } = useSettingsStore();
   const [roleInput, setRoleInput] = useState(targetRole);
-  const { mutate: runAnalysis, isPending, data: suggestions } = useLinkedInAnalysis(targetRole);
+  const { mutate: runAnalysis, isPending, data: suggestions, variables: analyzedRole, reset } = useLinkedInAnalysis();
   const { data: profile } = useProfile();
   const { mutate: importProfileMutate, isPending: isImporting } = useImportLinkedIn();
 
@@ -38,13 +38,13 @@ export default function LinkedIn() {
       setTargetRole(role);
     }
     setIsAiStudioOpen(true);
-    toast.ai('Analyzing LinkedIn Profile...', `Scanning profile sections against live ${role} JDs & GitHub projects`);
-    runAnalysis(undefined, {
+    toast.ai('Analyzing LinkedIn Profile...', `Reviewing your saved profile for ${role}`);
+    runAnalysis(role, {
       onSuccess: () => {
         toast.success('LinkedIn Analysis Complete!');
         setIsAiStudioOpen(true);
       },
-      onError: (err: any) => toast.error('Analysis failed', err?.message),
+      onError: (err) => toast.error('Analysis failed', err?.message),
     });
   };
 
@@ -56,19 +56,18 @@ export default function LinkedIn() {
     toast.info('Importing LinkedIn Data', `Parsing archive: ${file.name}`);
     importProfileMutate(file, {
       onSuccess: () => {
+        reset();
         toast.success('Import Successful', 'LinkedIn profile sections imported and organized');
         setShowImportModal(false);
       },
-      onError: (err: any) => {
+      onError: (err) => {
         toast.error('Import Failed', err?.message || 'Could not parse LinkedIn ZIP');
       },
     });
   };
 
   // Profile Strength Score
-  const displayScore = suggestions?.profile_score ?? (
-    profile?.sections?.length ? 82 : null
-  );
+  const displayScore = suggestions?.profile_score ?? null;
 
   return (
     <div className="flex flex-col h-full overflow-hidden animate-fade-in">
@@ -91,7 +90,7 @@ export default function LinkedIn() {
                     className="text-xs font-mono bg-blue-500/10 text-blue-300 border-blue-500/30 px-2 py-0.5 flex items-center gap-1"
                   >
                     <Award className="h-3 w-3 text-blue-400" />
-                    Strength: <strong className="text-white">{displayScore}%</strong>
+                    AI estimate <strong className="text-white">{displayScore}%</strong>
                   </Badge>
                 )}
               </div>
@@ -184,7 +183,7 @@ export default function LinkedIn() {
                 suggestions={suggestions || null}
                 isLoading={isPending}
                 profile={profile || null}
-                targetRole={roleInput || targetRole || 'AI Engineer'}
+                targetRole={analyzedRole || targetRole}
               />
             </div>
           </div>
@@ -197,7 +196,7 @@ export default function LinkedIn() {
                   <div className="flex items-center gap-2.5 text-xs text-purple-200">
                     <Sparkles className="h-4 w-4 text-purple-400 shrink-0" />
                     <span>
-                      AI Optimization insights are ready for <strong className="text-white">{roleInput || targetRole}</strong>.
+                      AI Optimization insights are ready for <strong className="text-white">{analyzedRole || targetRole}</strong>.
                     </span>
                   </div>
                   <Button

@@ -35,7 +35,7 @@ export function LatestRepoSpotlight({
 
   // Format relative or friendly date
   const formatPushedDate = (dateStr?: string) => {
-    if (!dateStr) return 'Recently active';
+    if (!dateStr || Number.isNaN(Date.parse(dateStr))) return 'Push date unknown';
     try {
       const date = new Date(dateStr);
       const now = new Date();
@@ -49,12 +49,12 @@ export function LatestRepoSpotlight({
       if (diffDays < 7) return `Pushed ${diffDays}d ago`;
       return `Pushed on ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`;
     } catch {
-      return 'Active';
+      return 'Push date unknown';
     }
   };
 
   const formatSize = (sizeKb?: number) => {
-    if (!sizeKb || sizeKb === 0) return '< 1 MB';
+    if (sizeKb == null) return 'Unknown';
     if (sizeKb >= 1024) {
       return `${(sizeKb / 1024).toFixed(1)} MB`;
     }
@@ -167,7 +167,7 @@ export function LatestRepoSpotlight({
             <span className={cn('w-2.5 h-2.5 rounded-full shrink-0', getLanguageColor(repo.language))} />
             <div className="min-w-0">
               <div className="text-[10px] text-muted-foreground uppercase font-sans">Language</div>
-              <div className="font-bold text-foreground truncate">{repo.language || 'Plain Text'}</div>
+              <div className="font-bold text-foreground truncate">{repo.language || 'Unknown'}</div>
             </div>
           </div>
 
@@ -176,7 +176,7 @@ export function LatestRepoSpotlight({
             <Star className="h-4 w-4 text-amber-400 fill-amber-400/20 shrink-0" />
             <div>
               <div className="text-[10px] text-muted-foreground uppercase font-sans">Stars</div>
-              <div className="font-bold text-foreground">{repo.stars || 0}</div>
+              <div className="font-bold text-foreground">{repo.stars ?? '—'}</div>
             </div>
           </div>
 
@@ -185,7 +185,7 @@ export function LatestRepoSpotlight({
             <GitFork className="h-4 w-4 text-indigo-400 shrink-0" />
             <div>
               <div className="text-[10px] text-muted-foreground uppercase font-sans">Forks</div>
-              <div className="font-bold text-foreground">{repo.forks_count ?? 0}</div>
+              <div className="font-bold text-foreground">{repo.forks_count ?? '—'}</div>
             </div>
           </div>
 
@@ -194,7 +194,7 @@ export function LatestRepoSpotlight({
             <AlertCircle className="h-4 w-4 text-rose-400 shrink-0" />
             <div>
               <div className="text-[10px] text-muted-foreground uppercase font-sans">Issues</div>
-              <div className="font-bold text-foreground">{repo.open_issues_count ?? 0}</div>
+              <div className="font-bold text-foreground">{repo.open_issues_count ?? '—'}</div>
             </div>
           </div>
 
@@ -212,7 +212,7 @@ export function LatestRepoSpotlight({
             <Scale className="h-4 w-4 text-purple-400 shrink-0" />
             <div className="min-w-0">
               <div className="text-[10px] text-muted-foreground uppercase font-sans">License</div>
-              <div className="font-bold text-foreground truncate">{repo.license_name || 'MIT'}</div>
+              <div className="font-bold text-foreground truncate">{repo.license_name || 'Unknown'}</div>
             </div>
           </div>
         </div>
@@ -221,9 +221,9 @@ export function LatestRepoSpotlight({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/30">
           <div className="flex items-center gap-2 text-[11px] font-mono text-muted-foreground">
             <GitBranch className="h-3.5 w-3.5 text-indigo-400" />
-            <span>Branch: <strong className="text-foreground font-semibold">{repo.default_branch || 'main'}</strong></span>
+            <span>Branch: <strong className="text-foreground font-semibold">{repo.default_branch || 'Unknown'}</strong></span>
             <span className="text-border/60">•</span>
-            <span>README: <strong className={repo.has_readme ? 'text-emerald-400' : 'text-rose-400'}>{repo.has_readme ? 'Present' : 'Missing'}</strong></span>
+            <span>README: <strong className={repo.has_readme ? 'text-emerald-400' : 'text-rose-400'}>{repo.has_readme == null ? 'Unknown' : repo.has_readme ? 'Present' : 'Missing'}</strong></span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

@@ -52,7 +52,7 @@ export function ResumeDestroyerCard({
   };
 
   const getBsFactorLabel = (bs: number) => {
-    if (bs <= 3.0) return 'Verified Engineering Truth';
+    if (bs <= 3.0) return 'Specific language';
     if (bs <= 5.5) return 'Moderate Buzzword Fluff';
     if (bs <= 7.5) return 'Elevated Corporate Fluff';
     return 'Severe Delusion / Fluff Hazard';
@@ -79,7 +79,7 @@ export function ResumeDestroyerCard({
               </CardTitle>
             </div>
             <p className="text-xs text-muted-foreground">
-              Merciless 20+ Year Fortune 500 Teardown & Strategic PAR Reconstruction
+              AI feedback on your saved resume and matching job descriptions
             </p>
           </div>
 
@@ -128,14 +128,14 @@ export function ResumeDestroyerCard({
               )}
             >
               <div className="flex items-center justify-between text-[11px] font-semibold">
-                <span>ATS Market Match</span>
+                <span>AI fit estimate</span>
                 <TrendingUp className="h-3.5 w-3.5" />
               </div>
               <div className="text-2xl font-black font-heading mt-1">
                 {audit.match_score}%
               </div>
               <span className="text-[10px] font-mono tracking-tight mt-0.5">
-                vs Live {targetRole} JDs
+                vs saved {targetRole} listings
               </span>
             </div>
 
@@ -363,7 +363,7 @@ export function ResumeDestroyerCard({
                 <div className="p-4 rounded-2xl border border-purple-500/20 bg-purple-950/20 space-y-2">
                   <span className="text-xs font-bold text-purple-300 flex items-center gap-1.5">
                     <Award className="h-4 w-4 text-purple-400" />
-                    Market Benchmark Reality Check
+                    Assessment summary
                   </span>
                   <p className="text-xs text-purple-100/90 leading-relaxed">
                     {audit.competitive_analysis?.market_benchmark_summary}

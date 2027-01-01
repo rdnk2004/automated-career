@@ -1,16 +1,16 @@
-import json
 import logging
 from typing import List, Optional
 from uuid import UUID
 from fastapi import APIRouter, HTTPException, Depends, Request, Query, UploadFile, File, Form
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import update
+from sqlalchemy import func, update
 
 from database import get_db
 from models.resume import TargetedResume
 from models.github import GithubRepo, RepoScan
-from models.jobs import JDKeyword
+from services.career import market_context, MissingEvidence
+from agents.evidence import EvidenceTooLong
 from models.suggestions import SuggestionLog
 from schemas.analysis import (
     TargetedResumeCreate,
@@ -58,7 +58,7 @@ async def create_resume(
         # Unset other primary resumes for this target role
         await db.execute(
             update(TargetedResume)
-            .where(TargetedResume.target_role == req.target_role)
+            .where(func.lower(func.trim(TargetedResume.target_role)) == req.target_role.strip().lower())
             .values(is_primary=False)
         )
 
@@ -109,7 +109,7 @@ async def upload_resume(
     if is_primary:
         await db.execute(
             update(TargetedResume)
-            .where(TargetedResume.target_role == final_role)
+            .where(func.lower(func.trim(TargetedResume.target_role)) == final_role.strip().lower())
             .values(is_primary=False)
         )
 
@@ -155,6 +155,11 @@ async def update_resume(
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
+    if ((req.raw_text is not None and req.raw_text.strip() != resume.raw_text) or
+            (req.target_role is not None and req.target_role.strip() != resume.target_role)):
+        resume.last_analysis = resume.match_score = resume.bs_factor = None
+        resume.parsed_data = None
+
     if req.title is not None:
         resume.title = req.title.strip()
     if req.target_role is not None:
@@ -163,15 +168,15 @@ async def update_resume(
         resume.raw_text = req.raw_text.strip()
     if req.parsed_data is not None:
         resume.parsed_data = req.parsed_data
-    if req.is_primary is not None:
-        if req.is_primary:
+    if req.is_primary is not None or (req.target_role is not None and resume.is_primary):
+        if req.is_primary is not False:
             await db.execute(
                 update(TargetedResume)
-                .where(TargetedResume.target_role == resume.target_role)
+                .where(func.lower(func.trim(TargetedResume.target_role)) == resume.target_role.strip().lower())
                 .where(TargetedResume.id != resume.id)
                 .values(is_primary=False)
             )
-        resume.is_primary = req.is_primary
+        resume.is_primary = req.is_primary is not False
 
     await db.commit()
     await db.refresh(resume)
@@ -211,7 +216,8 @@ async def set_primary_resume(
 
     await db.execute(
         update(TargetedResume)
-        .where(TargetedResume.target_role == resume.target_role)
+        .where(func.lower(func.trim(TargetedResume.target_role)) == resume.target_role.strip().lower())
+        .where(TargetedResume.id != resume.id)
         .values(is_primary=False)
     )
     resume.is_primary = True
@@ -225,6 +231,7 @@ async def set_primary_resume(
 async def review_resume_with_destroyer(
     request: Request,
     resume_id: UUID,
+    location: str | None = Query(None, max_length=200),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -236,14 +243,12 @@ async def review_resume_with_destroyer(
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
-    # Fetch top JD keywords for target role
-    res_kw = await db.execute(
-        select(JDKeyword)
-        .where(JDKeyword.target_role == resume.target_role)
-        .order_by(JDKeyword.frequency.desc())
-        .limit(30)
-    )
-    jd_keywords = [kw.keyword for kw in res_kw.scalars().all()]
+    if not resume.raw_text.strip():
+        raise HTTPException(422, "Add resume content before requesting a review.")
+    try:
+        sample, jd_keywords = await market_context(db, resume.target_role, location)
+    except MissingEvidence as exc:
+        raise HTTPException(422, str(exc)) from exc
 
     # Fetch public & collaborated repositories with scan evaluations
     res_repos = await db.execute(
@@ -284,23 +289,28 @@ async def review_resume_with_destroyer(
             jd_keywords=jd_keywords,
             github_repos=repos_context
         )
-    except Exception as e:
-        logger.error(f"Resume Destroyer audit failed: {e}")
-        raise HTTPException(status_code=502, detail=f"AI analysis failed: {e}")
+    except EvidenceTooLong as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(502, "Resume review unavailable. No new score was saved.") from exc
 
-    # Persist audit results to the targeted resume
-    resume.match_score = audit.match_score
-    resume.bs_factor = audit.overall_bs_factor
-    resume.last_analysis = audit.model_dump()
-    await db.commit()
-
-    # Save to global suggestion log
-    log = SuggestionLog(
-        suggestion_type="resume_destroyer",
-        context={"resume_id": str(resume.id), "target_role": resume.target_role},
-        suggestion=json.dumps(audit.model_dump())
+    # Reject a late answer if the user saved a new version while the model was working.
+    saved = await db.execute(
+        update(TargetedResume)
+        .where(TargetedResume.id == resume_id, TargetedResume.raw_text == resume.raw_text,
+               TargetedResume.target_role == resume.target_role)
+        .values(match_score=audit.match_score, bs_factor=audit.overall_bs_factor,
+                last_analysis={**audit.model_dump(), "market_sample_id": str(sample.id),
+                               "market_location": sample.location, "checked_at": sample.checked_at.isoformat()})
     )
-    db.add(log)
+    if not saved.rowcount:
+        await db.rollback()
+        raise HTTPException(409, "Resume changed during analysis. Retry with the saved text.")
+    db.add(SuggestionLog(
+        suggestion_type="resume_destroyer",
+        context={"resume_id": str(resume_id), "target_role": resume.target_role,
+                 "market_sample_id": str(sample.id)},
+        suggestion=audit.model_dump_json(),
+    ))
     await db.commit()
-
     return audit

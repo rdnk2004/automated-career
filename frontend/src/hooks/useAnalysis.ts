@@ -1,6 +1,14 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useJobStore } from '@/stores/jobStore';
 import { analysisApi } from '@/services/analysisApi';
 import { CareerScore, CareerScoreHistory, CareerMetrics } from '@/types/analysis';
+
+// If this session has no search for the role, the server selects the last saved market.
+function selectedLocation(role: string) {
+  const { locationsByRole } = useJobStore.getState();
+  const key = role.trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(locationsByRole, key) ? locationsByRole[key] : undefined;
+}
 
 /**
  * Fetches the latest cached career score. Uses a query but does NOT
@@ -10,8 +18,8 @@ import { CareerScore, CareerScoreHistory, CareerMetrics } from '@/types/analysis
 export const useCareerScore = (targetRole: string) => {
   return useQuery<CareerScore | null>({
     queryKey: ['career-score', targetRole],
-    queryFn: () => null, // returns null until manually refreshed
-    staleTime: Infinity, // never auto-refetch
+    queryFn: () => analysisApi.latest(targetRole),
+    staleTime: 60_000,
     enabled: !!targetRole,
   });
 };
@@ -27,7 +35,7 @@ export const useScoreHistory = (targetRole?: string, days: number = 30) => {
 };
 
 /**
- * Fetch career growth metrics (7-day velocity delta, best dimension, benchmark gap).
+ * Fetch comparable seven-day changes and the highest-scoring dimension.
  */
 export const useCareerMetrics = (targetRole?: string) => {
   return useQuery<CareerMetrics>({
@@ -43,7 +51,7 @@ export const useCareerMetrics = (targetRole?: string) => {
 export const useRefreshCareerScore = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (targetRole: string) => analysisApi.synthesize(targetRole),
+    mutationFn: (targetRole: string) => analysisApi.synthesize(targetRole, selectedLocation(targetRole)),
     onSuccess: (data, targetRole) => {
       queryClient.setQueryData(['career-score', targetRole], data);
       queryClient.invalidateQueries({ queryKey: ['score-history'] });
@@ -55,10 +63,10 @@ export const useRefreshCareerScore = () => {
 /**
  * Trigger LinkedIn profile analysis.
  */
-export const useLinkedInAnalysis = (targetRole: string) => {
+export const useLinkedInAnalysis = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => analysisApi.analyzeLinkedIn(targetRole),
+    mutationFn: (targetRole: string) => analysisApi.analyzeLinkedIn(targetRole, selectedLocation(targetRole)),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['career-score'] });
       queryClient.invalidateQueries({ queryKey: ['score-history'] });

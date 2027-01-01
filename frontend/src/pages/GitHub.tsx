@@ -39,7 +39,7 @@ export default function GitHub() {
     setStudioTab,
   } = useGithubStore();
 
-  const { data: repos, isLoading } = useRepos();
+  const { data: repos, isLoading, isError, refetch } = useRepos();
   const { mutate: syncRepos, isPending: isSyncing } = useSyncRepos();
   const { mutate: evaluateRepo, isPending: isEvaluating } = useEvaluateRepo();
   const { mutate: scanBatchRepos, isPending: isScanningBatch } = useScanBatchRepos();
@@ -57,27 +57,19 @@ export default function GitHub() {
 
   const selectedRepo = repos?.find((r) => r.id === selectedRepoId) || null;
 
-  const handleSync = () => {
-    toast.info('Syncing GitHub Repositories...', 'Fetching public and collaborated repositories');
-    syncRepos(undefined, {
-      onSuccess: () => toast.success('GitHub Sync Complete!', 'Public and collaborated repositories updated'),
-      onError: (err: any) => toast.error('Sync Failed', err?.message),
-    });
-  };
-
   const handleEvaluateRepo = (targetRepo: GithubRepo) => {
     setSelectedRepo(targetRepo.id, targetRepo.full_name);
     toast.ai('Analyzing Codebase Architecture...', `Evaluating resume impact for ${targetRepo.full_name}`);
     evaluateRepo(
       { repoFullName: targetRepo.full_name },
       {
-        onSuccess: (data: any) => {
+        onSuccess: (data) => {
           toast.success(
             'Project Evaluation Complete!',
-            `${data.portfolio_tier || 'Tier 1'} • Resume Impact: ${data.resume_score || 85}%`
+            `${data.portfolio_tier} • Project score ${data.resume_score}/100`
           );
         },
-        onError: (err: any) => toast.error('Evaluation Failed', err?.message),
+        onError: (err) => toast.error('Evaluation Failed', err?.message),
       }
     );
   };
@@ -94,7 +86,7 @@ export default function GitHub() {
         clearSelectedRepos();
         toast.success('Batch Portfolio Evaluation Finished!');
       },
-      onError: (err: any) => toast.error('Batch Evaluation Failed', err?.message),
+      onError: (err) => toast.error('Batch Evaluation Failed', err?.message),
     });
   };
 
@@ -135,12 +127,12 @@ export default function GitHub() {
                 Portfolio & Project Intelligence
               </h2>
               <p className="text-xs text-muted-foreground">
-                Evaluate repository codebase depth, generate quantified resume bullets & author AI READMEs
+                Review repository evidence, draft resume bullets and improve READMEs.
               </p>
             </div>
 
             <Button
-              onClick={handleSync}
+              onClick={() => syncRepos()}
               disabled={isSyncing}
               className="bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/30 rounded-xl h-9 text-xs font-semibold gap-1.5 shrink-0"
             >
@@ -163,6 +155,11 @@ export default function GitHub() {
           {/* Table or Skeleton Loading */}
           {isLoading ? (
             <TableSkeleton rows={6} cols={6} />
+          ) : isError ? (
+            <div role="alert" className="space-y-2 text-sm">
+              <p>Could not load the saved repositories.</p>
+              <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+            </div>
           ) : (
             <RepoHealthTable
               repos={repos || []}
@@ -327,7 +324,7 @@ export default function GitHub() {
             <div className="space-y-1 text-center">
               <h4 className="font-bold font-heading text-foreground text-sm">Select a Repository</h4>
               <p className="text-xs text-muted-foreground max-w-xs mx-auto leading-relaxed">
-                Click any repository in the portfolio list to evaluate resume-worthiness, extract quantified bullet points, and generate an elite README.
+                Select a repository to inspect its code and review suggestions for your resume and README.
               </p>
             </div>
           </div>

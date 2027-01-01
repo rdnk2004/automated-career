@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Boolean, DateTime, text
+from sqlalchemy import JSON, Column, String, Integer, Boolean, DateTime, text
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.sql import func
 from database import Base
@@ -18,6 +18,7 @@ class CareerScoreSnapshot(Base):
     __tablename__ = 'career_score_snapshots'
 
     id = Column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    audit_context = Column(JSON, nullable=True)
     linkedin_score = Column(Integer)
     github_score = Column(Integer)
     resume_match_score = Column(Integer)

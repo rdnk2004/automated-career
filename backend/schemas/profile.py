@@ -52,7 +52,7 @@ class SectionScoreBreakdown(BaseModel):
     section_type: str
     title: Optional[str] = None
     overall_score: int
-    impact_score: int
-    keyword_score: int
-    clarity_score: int
+    impact_score: Optional[int] = None
+    keyword_score: Optional[int] = None
+    clarity_score: Optional[int] = None
     deductions: List[str] = []

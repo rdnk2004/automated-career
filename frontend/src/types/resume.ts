@@ -33,6 +33,8 @@ export interface KeywordGap {
 }
 
 export interface ResumeDestroyerAudit {
+  market_location?: string;
+  checked_at?: string;
   match_score: number;
   overall_bs_factor: number;
   section_bs_factors: SectionBsFactor[];

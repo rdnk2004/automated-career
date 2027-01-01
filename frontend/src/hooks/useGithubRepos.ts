@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from '@/hooks/useToast';
 import { githubApi } from '@/services/githubApi';
 
 export const useRepos = (healthFilter?: string) => {
@@ -19,7 +20,14 @@ export const useSyncRepos = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: githubApi.syncRepos,
-    onSuccess: () => {
+    onMutate: () => { toast.info('Checking GitHub repositories…'); },
+    onError: (error) => { toast.error('GitHub sync unconfirmed', error.message); },
+    onSuccess: ({ result }) => {
+      if (result.coverage === 'public_only') {
+        toast.warning(`Synced ${result.synced_count} public repositories`, 'Collaborations were not checked. Check GitHub access for full coverage.');
+      } else {
+        toast.success('GitHub sync complete', `Synced ${result.synced_count} public repositories including collaborations.`);
+      }
       queryClient.invalidateQueries({ queryKey: ['repos'] });
       queryClient.invalidateQueries({ queryKey: ['latestRepo'] });
     }

@@ -86,6 +86,9 @@ export interface SuggestionSet {
 }
 
 export interface CareerScore {
+  snapshotted_at?: string;
+  resume_title?: string;
+  market_location?: string | null;
   linkedin: number;
   github: number;
   resume: number;
@@ -118,14 +121,14 @@ export interface CareerScoreHistory {
 }
 
 export interface CareerMetrics {
-  current_overall: number;
-  previous_overall: number;
-  delta_7d: number;
-  current_linkedin: number;
-  current_github: number;
-  current_resume: number;
+  current_overall: number | null;
+  previous_overall: number | null;
+  delta_7d: number | null;
+  current_linkedin: number | null;
+  current_github: number | null;
+  current_resume: number | null;
   best_dimension: string;
   target_role?: string;
-  market_benchmark_gap: number;
+  market_benchmark_gap: number | null;
   snapshotted_at?: string;
 }

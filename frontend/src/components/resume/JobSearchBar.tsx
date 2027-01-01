@@ -1,14 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
 import { useJobStore } from '@/stores/jobStore';
 import { useJobSearch } from '@/hooks/useJobSearch';
-import { toast } from '@/hooks/useToast';
 import {
   Search,
   Sparkles,
-  Target,
   Briefcase,
   MapPin,
 } from 'lucide-react';
@@ -22,8 +19,10 @@ export function JobSearchBar() {
   } = useJobStore();
 
   const [titleInput, setTitleInput] = useState(activeTitle);
-  const [locationInput, setLocationInput] = useState(activeLocation || 'remote');
-  const { isPending, data: jobs } = useJobSearch(activeTitle, activeLocation);
+  const [locationInput, setLocationInput] = useState(activeLocation);
+  const { isFetching, isError, data, refetch } = useJobSearch(activeTitle, activeLocation);
+
+  useEffect(() => { setTitleInput(activeTitle); }, [activeTitle]);
 
   const quickRoles = [
     'AI Engineer',
@@ -33,25 +32,22 @@ export function JobSearchBar() {
     'Staff Software Engineer',
   ];
 
-  const handleSearch = (roleOverride?: string, locOverride?: string) => {
-    const roleToUse = (roleOverride || titleInput).trim();
-    const locToUse = (locOverride || locationInput).trim() || 'remote';
-
-    if (roleToUse) {
-      setActiveTitle(roleToUse);
-      setTitleInput(roleToUse);
-      setActiveLocation(locToUse);
-      setLocationInput(locToUse);
-
-      toast.ai(
-        'Scraping Live Job Postings...',
-        `Fetching 30+ Indeed job descriptions for "${roleToUse}" (${locToUse})`
-      );
+  const handleSearch = (roleOverride?: string) => {
+    const title = (roleOverride || titleInput).trim();
+    const location = locationInput.trim();
+    if (!title || isFetching) return;
+    setTitleInput(title);
+    setLocationInput(location);
+    if (title === activeTitle && location === activeLocation) {
+      void refetch();
+      return;
     }
+    setActiveTitle(title);
+    setActiveLocation(location);
   };
 
   return (
-    <div className="p-6 sm:p-8 bg-card/60 backdrop-blur-xl border-b border-border/40 space-y-4">
+    <div className="max-h-[55vh] overflow-y-auto shrink-0 p-4 sm:p-6 bg-card/60 backdrop-blur-xl border-b border-border/40 space-y-4">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <h2 className="text-2xl font-extrabold font-heading tracking-tight text-foreground flex items-center gap-2.5">
@@ -61,7 +57,7 @@ export function JobSearchBar() {
             Resume Market Matcher
           </h2>
           <p className="text-xs text-muted-foreground">
-            Scrape and synthesize live job market signals to measure ATS keyword coverage and bullet point impact
+            Search configured company boards and compare the skills in matching postings.
           </p>
         </div>
 
@@ -72,6 +68,7 @@ export function JobSearchBar() {
             <Input
               value={titleInput}
               onChange={(e) => setTitleInput(e.target.value)}
+              aria-label="Target role"
               placeholder="Target Role (e.g. AI Engineer)"
               className="pl-9 h-10 text-xs rounded-xl bg-slate-950/80 border-border/50"
               onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
@@ -83,7 +80,8 @@ export function JobSearchBar() {
             <Input
               value={locationInput}
               onChange={(e) => setLocationInput(e.target.value)}
-              placeholder="Location (e.g. Remote)"
+              aria-label="Location"
+              placeholder="All locations"
               className="pl-9 h-10 text-xs rounded-xl bg-slate-950/80 border-border/50"
               onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
             />
@@ -91,11 +89,11 @@ export function JobSearchBar() {
 
           <Button
             onClick={() => handleSearch()}
-            disabled={isPending || !titleInput.trim()}
+            disabled={isFetching || !titleInput.trim()}
             className="bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/30 rounded-xl h-10 px-5 text-xs font-semibold gap-1.5 shrink-0"
           >
-            <Sparkles className={`h-3.5 w-3.5 ${isPending ? 'animate-spin' : ''}`} />
-            {isPending ? 'Scraping JDs...' : 'Scrape Market'}
+            <Sparkles className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />
+            {isFetching ? 'Checking…' : 'Search jobs'}
           </Button>
         </div>
       </div>
@@ -108,24 +106,54 @@ export function JobSearchBar() {
           </span>
           <div className="flex flex-wrap gap-1.5">
             {quickRoles.map((role) => (
-              <Badge
+              <button type="button"
                 key={role}
-                variant="outline"
+                disabled={isFetching}
                 onClick={() => handleSearch(role)}
-                className="cursor-pointer bg-secondary/40 hover:bg-indigo-500/15 hover:text-indigo-300 hover:border-indigo-500/30 transition-all text-[11px] py-0.5"
+                className="rounded-md border px-2 cursor-pointer bg-secondary/40 hover:bg-indigo-500/15 hover:text-indigo-300 hover:border-indigo-500/30 transition-all text-[11px] py-0.5"
               >
                 {role}
-              </Badge>
+              </button>
             ))}
           </div>
         </div>
 
-        <div className="text-xs text-muted-foreground font-medium flex items-center gap-1.5 bg-secondary/30 px-3 py-1 rounded-full border border-border/30">
-          <Target className="h-3 w-3 text-emerald-400" />
-          {jobs && jobs.length > 0
-            ? `Extracted ${jobs.length} live job listings for "${activeTitle}"`
-            : 'Enter a target role to extract market signal'}
-        </div>
+      </div>
+      <div aria-live="polite" className="text-xs text-muted-foreground space-y-2">
+        {isFetching ? <p>Checking company boards…</p> : isError ? (
+          <p role="alert" className="text-rose-300">
+            Search unavailable. Check the connection and board configuration, then try again.
+          </p>
+        ) : data && (
+          <>
+            <p>
+              {data.jobs.length ? `${data.jobs.length}${data.truncated ? '+' : ''} matching jobs` : 'No matching jobs'}
+              {' for '}{activeTitle} · {activeLocation || 'All locations'} · Checked {data.checked_boards.join(', ')}
+              {' on '}{new Date(data.checked_at).toLocaleString()}
+            </p>
+            {!!data.failed_boards.length && (
+              <p className="text-amber-300">Partial coverage. Could not check {data.failed_boards.join(', ')}.</p>
+            )}
+            {data.truncated && <p>Keywords cover only the first {data.jobs.length} matches.</p>}
+            {!!data.jobs.length && (
+              <details>
+                <summary className="cursor-pointer text-indigo-300">View postings</summary>
+                <ul className="space-y-1.5 mt-2">
+                  {data.jobs.map(job => (
+                    <li key={job.id}>
+                      {job.source_url ? (
+                        <a href={job.source_url} target="_blank" rel="noopener noreferrer" className="underline text-indigo-200">
+                          {job.title}
+                        </a>
+                      ) : job.title}
+                      {' · '}{job.company} · {job.location || 'Location unavailable'}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </>
+        )}
       </div>
     </div>
   );

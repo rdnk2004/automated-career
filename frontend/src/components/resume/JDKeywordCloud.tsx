@@ -6,8 +6,8 @@ import { Cloud, Sparkles, Search, Cpu, Layers } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export function JDKeywordCloud() {
-  const { activeTitle } = useJobStore();
-  const { data: keywords, isLoading } = useJobKeywords(activeTitle);
+  const { activeTitle, activeLocation } = useJobStore();
+  const { data: keywords, isLoading, isError } = useJobKeywords(activeTitle, activeLocation);
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState<'all' | 'technical' | 'general'>('all');
 
@@ -57,6 +57,8 @@ export function JDKeywordCloud() {
     );
   }
 
+  if (isError) return null;
+
   if (!keywords || keywords.length === 0) {
     return (
       <div className="p-8 text-center text-muted-foreground glass-card rounded-2xl border border-dashed border-border/40 space-y-2 text-xs">
@@ -76,9 +78,9 @@ export function JDKeywordCloud() {
           </div>
           <div>
             <h3 className="text-sm font-bold font-heading text-foreground">
-              Top 50 Job Market Keywords
+              Keywords in matching postings
             </h3>
-            <p className="text-[11px] text-muted-foreground">Aggregated frequency across target JDs</p>
+            <p className="text-[11px] text-muted-foreground">Counts show how many matching postings mention each term</p>
           </div>
         </div>
 

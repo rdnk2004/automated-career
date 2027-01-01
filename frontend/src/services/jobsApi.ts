@@ -1,13 +1,11 @@
 import { api } from './api';
-import { JobListing, JDKeyword } from '../types/jobs';
+import type { JobSearchResult } from '../types/jobs';
 
 export const jobsApi = {
-  searchJobs: async (title: string, location: string = 'remote', limit: number = 30): Promise<JobListing[]> => {
-    const res = await api.get('/api/jobs/search', { params: { title, location, limit } });
+  searchJobs: async (title: string, location: string, limit = 30): Promise<JobSearchResult> => {
+    const res = await api.get<JobSearchResult>('/api/jobs/search', {
+      params: { title, location, limit, include_details: true },
+    });
     return res.data;
   },
-  getKeywords: async (title: string): Promise<JDKeyword[]> => {
-    const res = await api.get('/api/jobs/keywords', { params: { title } });
-    return res.data;
-  }
 };

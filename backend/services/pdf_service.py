@@ -131,6 +131,14 @@ class PDFExportService:
         styles = self._create_styles()
         story = []
 
+        # The vault exports exactly the reviewed editor contents. Structured
+        # fields and AI suggestions must never augment a raw document.
+        if resume_data.get("raw_text") is not None:
+            for line in resume_data["raw_text"].splitlines():
+                story.append(Paragraph(_esc(line), styles["Body"]) if line.strip() else Spacer(1, 6))
+            doc.build(story)
+            return buffer.getvalue()
+
         # 1. Header (Name & Contact Details)
         name = _esc(resume_data.get("name") or "Candidate Resume")
         story.append(Paragraph(name, styles["Name"]))

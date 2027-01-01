@@ -3,6 +3,7 @@ import asyncio
 import re
 import base64
 import logging
+from dataclasses import dataclass
 from typing import List, Dict, Any, Optional
 from config import settings
 from models.github import GithubRepo, RepoScan
@@ -50,6 +51,12 @@ Thumbs.db
 .idea/
 """
 
+@dataclass(frozen=True)
+class RepoListing:
+    repositories: List[Dict[str, Any]]
+    includes_collaborators: bool
+
+
 class GitHubService:
     def __init__(self):
         self.base_url = "https://api.github.com"
@@ -78,87 +85,53 @@ class GitHubService:
         response.raise_for_status()
         return response
 
-    async def get_all_repos(self) -> List[Dict[str, Any]]:
-        """
-        Fetch all public repositories for the configured account, including collaborated repos.
-        Explicitly excludes any private repositories.
-        Tries authenticated /user/repos first; falls back gracefully to public /users/{username}/repos.
-        """
-        username = settings.github_username or "rdnk2004"
-        raw_repos = []
-        has_pat = bool(settings.github_pat and settings.github_pat.strip() and not settings.github_pat.startswith("ghp_your"))
-
-        if has_pat:
+    async def get_all_repos(self) -> RepoListing:
+        """Only return a listing after every page in the chosen scope succeeds."""
+        username = settings.github_username.strip()
+        authenticated = "Authorization" in self.headers
+        if authenticated:
             try:
-                page = 1
-                async with httpx.AsyncClient(base_url=self.base_url, headers=self.headers, timeout=10.0) as client:
-                    while True:
-                        response = await self._get(
-                            client,
-                            "/user/repos",
-                            params={
-                                "per_page": 100,
-                                "page": page,
-                                "sort": "pushed",
-                                "direction": "desc",
-                                "visibility": "public",
-                                "affiliation": "owner,collaborator,organization_member"
-                            }
-                        )
-                        data = response.json()
-                        if not data or not isinstance(data, list):
-                            break
-                        raw_repos.extend(data)
-                        page += 1
-                        await asyncio.sleep(0.05)
-                logger.info(f"Successfully fetched {len(raw_repos)} public/collaborated repos via GitHub PAT.")
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code == 401:
-                    logger.warning(f"GitHub PAT rejected (401 Unauthorized). Falling back to public repos for {username}...")
-                else:
-                    logger.warning(f"Authenticated repo fetch failed ({e}). Falling back to public repos for {username}...")
-            except Exception as e:
-                logger.warning(f"Authenticated repo fetch exception ({e}). Falling back to public repos for {username}...")
+                return await self._fetch_listing("/user/repos", authenticated=True)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code not in (401, 403) or exc.request.url.params.get("page") != "1":
+                    raise
+                logger.warning("GitHub authentication unavailable. Syncing public repositories only.")
+        if not username:
+            raise ValueError("Configure a GitHub username before syncing public repositories.")
+        return await self._fetch_listing(f"/users/{username}/repos", authenticated=False)
 
-        # Fallback if no PAT or if authenticated fetch failed
-        if not raw_repos:
+    async def _fetch_listing(self, path: str, authenticated: bool) -> RepoListing:
+        params = {"per_page": 100, "sort": "pushed", "direction": "desc"}
+        if authenticated:
+            params.update(visibility="public", affiliation="owner,collaborator,organization_member")
+        else:
+            params.update(type="owner")
+        headers = self.headers if authenticated else self.anon_headers
+        public = {}
+        seen = set()
+        async with httpx.AsyncClient(base_url=self.base_url, headers=headers, timeout=10.0) as client:
             page = 1
-            async with httpx.AsyncClient(base_url=self.base_url, headers=self.anon_headers, timeout=10.0) as client:
-                while True:
-                    try:
-                        response = await self._get(
-                            client,
-                            f"/users/{username}/repos",
-                            params={"per_page": 100, "page": page, "sort": "pushed", "direction": "desc", "type": "all"}
-                        )
-                        data = response.json()
-                        if not data or not isinstance(data, list):
-                            break
-                        raw_repos.extend(data)
-                        page += 1
-                        await asyncio.sleep(0.05)
-                    except httpx.HTTPStatusError as e:
-                        if e.response.status_code == 404:
-                            logger.error(f"GitHub user {username} not found.")
-                        break
-                    except Exception as e:
-                        logger.error(f"Public repo fetch error: {e}")
-                        break
-
-        # Deduplicate and strictly exclude any private repositories
-        seen_ids = set()
-        public_repos = []
-        for r in raw_repos:
-            if not isinstance(r, dict):
-                continue
-            r_id = r.get("id")
-            is_private = r.get("private", False)
-            if r_id and r_id not in seen_ids and not is_private:
-                seen_ids.add(r_id)
-                public_repos.append(r)
-
-        logger.info(f"Filtered to {len(public_repos)} clean public & collaborated repos for {username}.")
-        return public_repos
+            while True:
+                response = await self._get(client, path, params={**params, "page": page})
+                rows = response.json()
+                if not isinstance(rows, list):
+                    raise ValueError("Invalid repository page received from GitHub.")
+                if not rows:
+                    break
+                before = len(seen)
+                for row in rows:
+                    if (not isinstance(row, dict) or type(row.get("id")) is not int
+                            or not row.get("name") or not row.get("full_name")
+                            or type(row.get("private")) is not bool):
+                        raise ValueError("Incomplete repository received from GitHub.")
+                    seen.add(row["id"])
+                    if not row["private"]:
+                        public[row["id"]] = row
+                if len(seen) == before:
+                    raise ValueError("GitHub repeated a repository page. Retry the sync.")
+                page += 1
+                await asyncio.sleep(0.05)
+        return RepoListing(list(public.values()), includes_collaborators=authenticated)
 
     async def get_repo_file_tree(self, repo_full_name: str) -> Dict[str, Any]:
         async with httpx.AsyncClient(base_url=self.base_url, headers=self.headers, timeout=10.0) as client:
@@ -201,44 +174,27 @@ class GitHubService:
                 raise
 
     async def get_readme(self, repo_full_name: str) -> Dict[str, Any]:
-        """
-        Fetch the README metadata and decoded content from GitHub for a given repository.
-        Handles all standard README formats (README.md, README.txt, README.rst, etc.).
-        """
-        async with httpx.AsyncClient(base_url=self.base_url, headers=self.headers, timeout=10.0) as client:
-            try:
-                response = await self._get(client, f"/repos/{repo_full_name}/readme")
-                data = response.json()
-                content = None
-                if "content" in data and data.get("encoding") == "base64":
-                    content = base64.b64decode(data["content"]).decode('utf-8', errors='replace')
-                return {
-                    "has_readme": True,
-                    "content": content,
-                    "name": data.get("name", "README.md"),
-                    "path": data.get("path", "README.md")
-                }
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code in (401, 403):
-                    async with httpx.AsyncClient(base_url=self.base_url, headers=self.anon_headers, timeout=10.0) as anon_client:
-                        try:
-                            res = await self._get(anon_client, f"/repos/{repo_full_name}/readme")
-                            data = res.json()
-                            content = None
-                            if "content" in data and data.get("encoding") == "base64":
-                                content = base64.b64decode(data["content"]).decode('utf-8', errors='replace')
-                            return {
-                                "has_readme": True,
-                                "content": content,
-                                "name": data.get("name", "README.md"),
-                                "path": data.get("path", "README.md")
-                            }
-                        except Exception:
-                            return {"has_readme": False, "content": None, "name": None, "path": None}
-                return {"has_readme": False, "content": None, "name": None, "path": None}
-            except Exception as e:
-                logger.debug(f"Failed to fetch README for {repo_full_name}: {e}")
-                return {"has_readme": False, "content": None, "name": None, "path": None}
+        """A confirmed 404 means missing. Other failures must not overwrite cached data."""
+        path = f"/repos/{repo_full_name}/readme"
+        try:
+            async with httpx.AsyncClient(base_url=self.base_url, headers=self.headers, timeout=10.0) as client:
+                try:
+                    response = await self._get(client, path)
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code not in (401, 403) or "Authorization" not in self.headers:
+                        raise
+                    async with httpx.AsyncClient(base_url=self.base_url, headers=self.anon_headers, timeout=10.0) as anon:
+                        response = await self._get(anon, path)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return {"has_readme": False, "content": None}
+            raise
+
+        data = response.json()
+        if data.get("encoding") != "base64" or not isinstance(data.get("content"), str):
+            raise ValueError("Incomplete README response from GitHub.")
+        content = base64.b64decode("".join(data["content"].split()), validate=True)
+        return {"has_readme": True, "content": content.decode("utf-8", errors="replace")}
 
     async def inspect_repo_code(self, repo_full_name: str) -> Dict[str, Any]:
         """

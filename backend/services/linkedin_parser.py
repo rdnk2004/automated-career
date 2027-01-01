@@ -1,48 +1,62 @@
 import zipfile
+import zlib
 import csv
 import io
 from typing import Dict, List, Any
 from datetime import datetime
 
+# A section must contain identifiable entries, not just arbitrary CSV columns.
+IDENTITY_COLUMNS = {
+    "profile.csv": ("Headline", "Summary", "Location", "Geo Location", "Profile Link"),
+    "positions.csv": ("Company Name", "Title"),
+    "education.csv": ("School Name", "Degree Name"),
+    "skills.csv": ("Name",),
+    "certifications.csv": ("Name",),
+    "projects.csv": ("Title", "Name"),
+    "volunteer.csv": ("Role", "Title", "Organization", "Company Name"),
+    "honors.csv": ("Title", "Name"),
+    "languages.csv": ("Name",),
+    "publications.csv": ("Name", "Title"),
+}
+FILE_ALIASES = {
+    "volunteering.csv": "volunteer.csv",
+    "volunteering experiences.csv": "volunteer.csv",
+    "awards.csv": "honors.csv",
+    "honors and awards.csv": "honors.csv",
+}
+MAX_EXTRACTED_BYTES = 25 * 1024 * 1024
+
+
 def normalize_date(date_str: str) -> str:
-    """
-    Attempts to normalize common LinkedIn date formats to YYYY-MM-DD or YYYY-MM.
-    If it fails or is empty, returns the original string.
-    """
-    if not date_str:
-        return ""
-    
-    date_str = date_str.strip()
-    
-    formats = [
-        "%b %Y",       # Jan 2020
-        "%B %Y",       # January 2020
-        "%Y",          # 2020
-        "%Y-%m-%d",    # 2020-01-01
-        "%m/%d/%Y",    # 01/01/2020
-    ]
-    
-    for fmt in formats:
+    """Normalize recognized dates without inventing a day or month."""
+    value = (date_str or "").strip()
+    for fmt in ("%b %Y", "%B %Y", "%m/%Y", "%Y-%m-%d", "%m/%d/%Y"):
         try:
-            dt = datetime.strptime(date_str, fmt)
-            return dt.strftime("%Y-%m-%d")
+            date = datetime.strptime(value, fmt)
         except ValueError:
             continue
-            
-    return date_str
+        return date.strftime("%Y-%m-%d" if "%d" in fmt else "%Y-%m")
+    return value
+
 
 def parse_csv_content(csv_bytes: bytes) -> List[Dict[str, str]]:
-    """Parse raw CSV bytes into a list of dictionaries with encoding fallbacks."""
-    for encoding in ['utf-8-sig', 'utf-8', 'latin-1', 'cp1252']:
-        try:
-            text = csv_bytes.decode(encoding)
-            reader = csv.DictReader(io.StringIO(text))
-            rows = [row for row in reader if row]
-            if rows:
-                return rows
-        except Exception:
-            continue
-    return []
+    """Read complete rows only. Never silently truncate a replacement section."""
+    try:
+        text = csv_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = csv_bytes.decode("latin-1")
+    reader = csv.DictReader(io.StringIO(text), strict=True)
+    names = reader.fieldnames or []
+    if len(set(names)) != len(names) or "\x00" in text:
+        raise ValueError("Invalid CSV header or content")
+    rows = []
+    for row in reader:
+        if None in row or None in row.values():
+            raise ValueError("Incomplete CSV row")
+        if any(value.strip() for value in row.values()):
+            rows.append({key: value.strip() for key, value in row.items()})
+    return rows
+
 
 def parse_zip(zip_bytes: bytes) -> Dict[str, Any]:
     """
@@ -63,24 +77,35 @@ def parse_zip(zip_bytes: bytes) -> Dict[str, Any]:
     
     try:
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
-            file_names = z.namelist()
-            
-            for file_name in file_names:
-                lower_name = file_name.lower()
-                
-                if lower_name.endswith("profile.csv"):
-                    rows = parse_csv_content(z.read(file_name))
+            seen = set()
+            extracted_bytes = 0
+            for entry in z.infolist():
+                name = entry.filename.rsplit("/", 1)[-1].lower()
+                name = FILE_ALIASES.get(name, name)
+                if name not in IDENTITY_COLUMNS:
+                    continue
+                extracted_bytes += entry.file_size
+                if extracted_bytes > MAX_EXTRACTED_BYTES:
+                    raise ValueError("LinkedIn CSV files exceed the extraction limit")
+                if name in seen:
+                    raise ValueError("Duplicate LinkedIn CSV file")
+                seen.add(name)
+                rows = parse_csv_content(z.read(entry))
+                if any(not any(row.get(field) for field in IDENTITY_COLUMNS[name]) for row in rows):
+                    raise ValueError("Unrecognized or incomplete LinkedIn CSV record")
+                if name == "profile.csv":
+                    if len(rows) > 1:
+                        raise ValueError("Expected one LinkedIn profile")
                     if rows:
                         row = rows[0]
                         result["profile"] = {
                             "headline": row.get("Headline", ""),
                             "summary": row.get("Summary", ""),
-                            "location": row.get("Location", ""),
-                            "linkedin_url": row.get("Profile Link", "") or row.get("Websites", "")
+                            "location": row.get("Location", "") or row.get("Geo Location", ""),
+                            "linkedin_url": row.get("Profile Link", "")
                         }
                         
-                elif lower_name.endswith("positions.csv"):
-                    rows = parse_csv_content(z.read(file_name))
+                elif name == "positions.csv":
                     for row in rows:
                         result["positions"].append({
                             "title": row.get("Title", ""),
@@ -91,8 +116,7 @@ def parse_zip(zip_bytes: bytes) -> Dict[str, Any]:
                             "end_date": normalize_date(row.get("Finished On", ""))
                         })
                         
-                elif lower_name.endswith("education.csv"):
-                    rows = parse_csv_content(z.read(file_name))
+                elif name == "education.csv":
                     for row in rows:
                         result["education"].append({
                             "school": row.get("School Name", ""),
@@ -102,35 +126,31 @@ def parse_zip(zip_bytes: bytes) -> Dict[str, Any]:
                             "end_date": normalize_date(row.get("End Date", ""))
                         })
                         
-                elif lower_name.endswith("skills.csv"):
-                    rows = parse_csv_content(z.read(file_name))
+                elif name == "skills.csv":
                     for row in rows:
                         if row.get("Name"):
                             result["skills"].append({"name": row.get("Name")})
                             
-                elif lower_name.endswith("certifications.csv"):
-                    rows = parse_csv_content(z.read(file_name))
+                elif name == "certifications.csv":
                     for row in rows:
                         result["certifications"].append({
                             "name": row.get("Name", ""),
                             "authority": row.get("Authority", ""),
-                            "url": row.get("Url", ""),
+                            "url": row.get("URL") or row.get("Url", ""),
                             "date": normalize_date(row.get("Started On", ""))
                         })
 
-                elif lower_name.endswith("projects.csv"):
-                    rows = parse_csv_content(z.read(file_name))
+                elif name == "projects.csv":
                     for row in rows:
                         result["projects"].append({
                             "title": row.get("Title", "") or row.get("Name", ""),
                             "description": row.get("Description", ""),
-                            "url": row.get("Url", ""),
+                            "url": row.get("URL") or row.get("Url", ""),
                             "start_date": normalize_date(row.get("Started On", "")),
                             "end_date": normalize_date(row.get("Finished On", ""))
                         })
 
-                elif lower_name.endswith("volunteer.csv") or "volunteering" in lower_name:
-                    rows = parse_csv_content(z.read(file_name))
+                elif name == "volunteer.csv":
                     for row in rows:
                         result["volunteer"].append({
                             "role": row.get("Role", "") or row.get("Title", ""),
@@ -141,8 +161,7 @@ def parse_zip(zip_bytes: bytes) -> Dict[str, Any]:
                             "end_date": normalize_date(row.get("Finished On", ""))
                         })
 
-                elif lower_name.endswith("honors.csv") or "awards" in lower_name:
-                    rows = parse_csv_content(z.read(file_name))
+                elif name == "honors.csv":
                     for row in rows:
                         result["honors"].append({
                             "title": row.get("Title", "") or row.get("Name", ""),
@@ -151,8 +170,7 @@ def parse_zip(zip_bytes: bytes) -> Dict[str, Any]:
                             "date": normalize_date(row.get("Issued On", ""))
                         })
                         
-                elif lower_name.endswith("languages.csv"):
-                    rows = parse_csv_content(z.read(file_name))
+                elif name == "languages.csv":
                     for row in rows:
                         if row.get("Name"):
                             result["languages"].append({
@@ -160,8 +178,7 @@ def parse_zip(zip_bytes: bytes) -> Dict[str, Any]:
                                 "proficiency": row.get("Proficiency", "")
                             })
 
-                elif lower_name.endswith("publications.csv"):
-                    rows = parse_csv_content(z.read(file_name))
+                elif name == "publications.csv":
                     for row in rows:
                         result["publications"].append({
                             "name": row.get("Name", "") or row.get("Title", ""),
@@ -170,9 +187,9 @@ def parse_zip(zip_bytes: bytes) -> Dict[str, Any]:
                             "date": normalize_date(row.get("Published On", ""))
                         })
                             
-    except zipfile.BadZipFile:
-        pass
-        
+    except (zipfile.BadZipFile, zlib.error, csv.Error, RuntimeError, EOFError, OSError) as exc:
+        raise ValueError("Unreadable LinkedIn archive or CSV") from exc
+
     return result
 
 def to_profile_sections(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -184,14 +201,12 @@ def to_profile_sections(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
     
     if parsed.get("profile"):
         prof = parsed["profile"]
-        if prof.get("headline"):
+        if any(prof.get(field) for field in ("headline", "location", "linkedin_url")):
             sections.append({
                 "section_type": "headline",
                 "title": "Headline",
                 "content": {
-                    "headline": prof["headline"],
-                    "location": prof.get("location", ""),
-                    "linkedin_url": prof.get("linkedin_url", "")
+                    key: prof[key] for key in ("headline", "location", "linkedin_url") if prof.get(key)
                 }
             })
         if prof.get("summary"):
@@ -260,4 +275,11 @@ def to_profile_sections(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
             "content": {"languages": parsed["languages"]}
         })
         
+    if parsed.get("publications"):
+        sections.append({
+            "section_type": "publications",
+            "title": "Publications",
+            "content": {"publications": parsed["publications"]}
+        })
+
     return sections

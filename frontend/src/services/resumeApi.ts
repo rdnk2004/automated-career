@@ -38,8 +38,8 @@ export const resumeApi = {
     return res.data;
   },
 
-  analyzeWithDestroyer: async (id: string): Promise<ResumeDestroyerAudit> => {
-    const res = await api.post(`/api/resumes/${id}/destroyer`);
+  analyzeWithDestroyer: async (id: string, location: string): Promise<ResumeDestroyerAudit> => {
+    const res = await api.post(`/api/resumes/${id}/destroyer`, null, { params: { location } });
     return res.data;
   },
 

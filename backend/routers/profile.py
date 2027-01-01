@@ -2,8 +2,7 @@ from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Backgro
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
-from typing import List, Any, Dict, Optional
-from uuid import UUID
+from typing import List
 from datetime import datetime, timezone
 import httpx
 import logging
@@ -21,9 +20,29 @@ from schemas.profile import (
     SectionScoreBreakdown,
 )
 from config import settings
+from services.linkedin_parser import parse_zip, to_profile_sections
 
 logger = logging.getLogger("career_os")
 router = APIRouter()
+
+
+def _sync_section(profile: UserProfile, section: ProfileSection) -> None:
+    """Keep all views of editable profile fields consistent after a change."""
+    section.ai_score = None
+    section.scored_at = None
+    content = section.content
+    fields = {}
+    if section.section_type == "headline":
+        fields = {key: content[key] for key in ("headline", "location", "linkedin_url") if key in content}
+    elif section.section_type in ("about", "summary"):
+        summary = content.get("summary", content.get("text", ""))
+        section.content = {**content, "summary": summary, "text": summary}
+        fields = {"summary": summary}
+
+    if fields:
+        profile.raw_data = {**profile.raw_data, **fields}
+        for key, value in fields.items():
+            setattr(profile, key, value)
 
 
 @router.get("/", response_model=UserProfileResponse)
@@ -37,19 +56,16 @@ async def get_profile(db: AsyncSession = Depends(get_db)):
 
 @router.put("/", response_model=ProfileSectionResponse)
 async def update_profile(section: ProfileSectionUpdate, db: AsyncSession = Depends(get_db)):
-    # Find existing section
-    result = await db.execute(select(ProfileSection).where(ProfileSection.section_type == section.section_type))
-    db_section = result.scalars().first()
-
-    # Get profile
-    profile_res = await db.execute(select(UserProfile))
-    profile = profile_res.scalars().first()
+    result = await db.execute(select(UserProfile).with_for_update())
+    profile = result.scalars().first()
     if not profile:
         raise HTTPException(status_code=404, detail="Profile not found")
 
+    db_section = next((s for s in profile.sections if s.section_type == section.section_type), None)
     if db_section:
-        db_section.title = section.title
-        db_section.content = section.content
+        if section.title is not None:
+            db_section.title = section.title
+        db_section.content = {**db_section.content, **section.content}
     else:
         db_section = ProfileSection(
             profile_id=profile.id,
@@ -59,12 +75,7 @@ async def update_profile(section: ProfileSectionUpdate, db: AsyncSession = Depen
         )
         db.add(db_section)
 
-    # Sync top-level user_profile fields
-    if section.section_type == "headline":
-        profile.headline = section.content.get("headline", section.title or "")
-    elif section.section_type in ["about", "summary"]:
-        profile.summary = section.content.get("summary", "")
-
+    _sync_section(profile, db_section)
     await db.commit()
     await db.refresh(db_section)
     return db_section
@@ -76,7 +87,7 @@ async def apply_suggestion(req: ApplySuggestionRequest, db: AsyncSession = Depen
     Atomically apply an AI suggestion to the candidate's profile section,
     sync top-level profile attributes, and mark suggestion_log as applied.
     """
-    profile_res = await db.execute(select(UserProfile))
+    profile_res = await db.execute(select(UserProfile).with_for_update())
     profile = profile_res.scalars().first()
     if not profile:
         raise HTTPException(status_code=404, detail="Profile not found. Import your LinkedIn data first.")
@@ -105,26 +116,31 @@ async def apply_suggestion(req: ApplySuggestionRequest, db: AsyncSession = Depen
     if req.section_type == "headline":
         headline_text = suggested if isinstance(suggested, str) else str(suggested.get("headline", suggested))
         current_content["headline"] = headline_text
-        profile.headline = headline_text
     elif req.section_type in ["about", "summary"]:
         summary_text = suggested if isinstance(suggested, str) else str(suggested.get("summary", suggested))
         current_content["summary"] = summary_text
-        profile.summary = summary_text
     elif req.section_type == "skills":
-        existing_skills = current_content.get("skills", [])
-        if isinstance(suggested, list):
-            merged = list(dict.fromkeys(existing_skills + suggested))
-            current_content["skills"] = merged
-        elif isinstance(suggested, str):
-            if suggested not in existing_skills:
-                existing_skills.append(suggested)
-            current_content["skills"] = existing_skills
+        # Imports use {"name": ...}, while the editor may supply plain strings.
+        skills = list(current_content.get("skills", []))
+        names = {
+            str(item.get("name", "") if isinstance(item, dict) else item).strip().casefold()
+            for item in skills
+        }
+        for item in suggested if isinstance(suggested, list) else [suggested]:
+            name = item.get("name") if isinstance(item, dict) else item
+            if not isinstance(name, str) or not name.strip():
+                raise HTTPException(status_code=422, detail="Each skill needs a name.")
+            key = name.strip().casefold()
+            if key not in names:
+                skills.append(item)
+                names.add(key)
+        current_content["skills"] = skills
     elif req.section_type == "experience":
         # Experience rewrites or bullet appends
         if isinstance(suggested, list):
             current_content["positions"] = suggested
         elif isinstance(suggested, dict):
-            positions = current_content.get("positions", [])
+            positions = list(current_content.get("positions", []))
             positions.insert(0, suggested)
             current_content["positions"] = positions
         else:
@@ -137,6 +153,7 @@ async def apply_suggestion(req: ApplySuggestionRequest, db: AsyncSession = Depen
             current_content["value"] = suggested
 
     section.content = current_content
+    _sync_section(profile, section)
     if req.title:
         section.title = req.title
 
@@ -161,42 +178,15 @@ async def apply_suggestion(req: ApplySuggestionRequest, db: AsyncSession = Depen
 
 @router.get("/scores", response_model=List[SectionScoreBreakdown])
 async def get_profile_scores(db: AsyncSession = Depends(get_db)):
-    """
-    Retrieve granular section scoring breakdowns with multi-metric sub-scores and deductions.
-    """
-    profile_res = await db.execute(select(UserProfile).options(selectinload(UserProfile.sections)))
-    profile = profile_res.scalars().first()
+    """Return stored scores only. There are no measured sub-scores yet."""
+    result = await db.execute(select(UserProfile).options(selectinload(UserProfile.sections)))
+    profile = result.scalars().first()
     if not profile:
         return []
-
-    breakdowns = []
-    for sec in profile.sections:
-        base_score = sec.ai_score or 75
-        impact = min(100, max(40, base_score + 5))
-        keywords = min(100, max(30, base_score - 5))
-        clarity = min(100, max(50, base_score + 2))
-
-        deductions = []
-        if keywords < 70:
-            deductions.append("Missing high-frequency target JD keywords")
-        if impact < 75:
-            deductions.append("Weak action verbs and low quantified metrics in bullet points")
-        if clarity < 80:
-            deductions.append("Paragraph could be more concise for fast ATS scanning")
-
-        breakdowns.append(
-            SectionScoreBreakdown(
-                section_type=sec.section_type,
-                title=sec.title,
-                overall_score=base_score,
-                impact_score=impact,
-                keyword_score=keywords,
-                clarity_score=clarity,
-                deductions=deductions,
-            )
-        )
-
-    return breakdowns
+    return [
+        SectionScoreBreakdown(section_type=sec.section_type, title=sec.title, overall_score=sec.ai_score)
+        for sec in profile.sections if sec.ai_score is not None
+    ]
 
 
 async def trigger_n8n_webhook():
@@ -215,44 +205,33 @@ async def import_profile(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
 ):
-    try:
-        from services.linkedin_parser import parse_zip, to_profile_sections
-    except ImportError:
-        raise HTTPException(status_code=501, detail="linkedin_parser not implemented yet")
-
-    content = await file.read()
-
-    MAX_UPLOAD_SIZE = 10 * 1024 * 1024  # 10MB
-    if len(content) > MAX_UPLOAD_SIZE:
+    max_upload_size = 10 * 1024 * 1024
+    content = await file.read(max_upload_size + 1)
+    if len(content) > max_upload_size:
         raise HTTPException(status_code=413, detail="File too large. Maximum size is 10MB.")
 
-    parsed_data = parse_zip(content)
+    try:
+        sections_data = to_profile_sections(parse_zip(content))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid LinkedIn export. Check the ZIP and CSV files.") from exc
+    if not sections_data:
+        raise HTTPException(status_code=400, detail="The archive contains no supported LinkedIn profile data.")
 
-    # Upsert UserProfile
-    result = await db.execute(select(UserProfile))
+    # A LinkedIn export can be a subset. Only replace supplied, validated sections.
+    result = await db.execute(select(UserProfile).with_for_update())
     profile = result.scalars().first()
     if not profile:
-        profile = UserProfile(raw_data=parsed_data.get("profile", {}))
+        profile = UserProfile(raw_data={}, sections=[])
         db.add(profile)
-        await db.flush()
-    else:
-        profile.raw_data = parsed_data.get("profile", {})
-
-    # Bulk insert sections
-    sections_data = to_profile_sections(parsed_data)
-
-    # Delete old sections
-    await db.execute(ProfileSection.__table__.delete().where(ProfileSection.profile_id == profile.id))
-
-    # Add new ones
-    for sec_data in sections_data:
-        sec = ProfileSection(
-            profile_id=profile.id,
-            section_type=sec_data["section_type"],
-            title=sec_data.get("title"),
-            content=sec_data["content"],
-        )
-        db.add(sec)
+    existing = {section.section_type: section for section in profile.sections}
+    for data in sections_data:
+        section = existing.get(data["section_type"])
+        if section is None:
+            section = ProfileSection(**data)
+            profile.sections.append(section)
+        else:
+            section.content = {**section.content, **data["content"]}
+        _sync_section(profile, section)
 
     await db.commit()
 

@@ -4,6 +4,8 @@ interface JobStore {
   activeTitle: string;
   activeLocation: string;
   searchHistory: string[];
+  locationsByRole: Record<string, string>;
+  rememberSearch: (role: string, location: string) => void;
   selectedKeyword: string | null;
   keywordTypeFilter: 'all' | 'technical' | 'general';
   minFrequencyThreshold: number;
@@ -24,7 +26,11 @@ interface JobStore {
 export const useJobStore = create<JobStore>((set) => ({
   activeTitle: 'AI Engineer',
   activeLocation: 'Remote',
-  searchHistory: ['AI Engineer', 'Senior Frontend Engineer', 'Full Stack Developer', 'MLOps Engineer'],
+  searchHistory: [],
+  locationsByRole: {},
+  rememberSearch: (role, location) => set((state) => ({
+    locationsByRole: { ...state.locationsByRole, [role.trim().toLowerCase()]: location.trim() },
+  })),
   selectedKeyword: null,
   keywordTypeFilter: 'all',
   minFrequencyThreshold: 1,

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useHotkeys } from '@/hooks/useHotkeys';
+import { AuditError } from '@/components/dashboard/AuditError';
 import { toast } from '@/hooks/useToast';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useJobStore } from '@/stores/jobStore';
@@ -154,16 +155,16 @@ export function CommandPalette() {
       id: 'action-audit',
       title: 'Run Career Readiness Audit',
       category: 'Actions',
-      subtitle: `Trigger Gemini 3.6 Flash synthesis for "${targetRole}"`,
+      subtitle: `Review saved information for "${targetRole}"`,
       icon: Sparkles,
       iconColor: 'text-amber-400',
       shortcut: '↵',
       action: () => {
         setIsOpen(false);
-        toast.ai('Synthesizing Career Readiness...', `Evaluating LinkedIn, GitHub, and Indeed signals for ${targetRole}`);
+        toast.ai('Running audit…', `Reviewing saved information for ${targetRole}`);
         refreshScore(targetRole, {
-          onSuccess: () => toast.success('Career Score Snapshot updated successfully!'),
-          onError: (err: any) => toast.error('Audit failed', err?.message || 'Check Gemini API Key configuration'),
+          onSuccess: () => toast.success('Audit saved'),
+          onError: (error) => toast.error('Audit failed', <AuditError error={error} />),
         });
       },
     },
@@ -176,11 +177,7 @@ export function CommandPalette() {
       iconColor: 'text-indigo-400',
       action: () => {
         setIsOpen(false);
-        toast.info('Syncing GitHub Repositories...', 'Pulling latest public and private repositories');
-        syncRepos(undefined, {
-          onSuccess: () => toast.success('GitHub Repositories synced!'),
-          onError: (err: any) => toast.error('Sync failed', err?.message || 'Check GitHub PAT'),
-        });
+        syncRepos();
       },
     },
     {
@@ -198,9 +195,9 @@ export function CommandPalette() {
     },
     {
       id: 'action-export-ats-pdf',
-      title: 'Generate ATS-Formatted Resume PDF',
+      title: 'Open resume export',
       category: 'Actions',
-      subtitle: 'Create a tailored, machine-readable resume PDF',
+      subtitle: 'Review your saved text before exporting',
       icon: FileCode,
       iconColor: 'text-emerald-400',
       action: () => {
