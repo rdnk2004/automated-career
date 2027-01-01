@@ -38,7 +38,7 @@ export function ResumeSuggestions() {
     if (resumeText.trim()) {
       toast.ai(
         'Analyzing Resume Keyword Match...',
-        `Comparing resume content against live market JDs for ${activeTitle || 'Software Engineer'}`
+        `Comparing resume content against saved job descriptions for ${activeTitle || 'Software Engineer'}`
       );
       analyzeResume(
         { resumeText, targetRole: activeTitle },
@@ -64,29 +64,10 @@ export function ResumeSuggestions() {
 
   const handleExportPdf = async () => {
     setIsExporting(true);
-    toast.info('Compiling ATS Resume PDF...', 'Generating recruiter-ready single-column PDF');
+    toast.info('Exporting the text in the editor…');
     try {
-      const bullets = suggestions?.bullet_rewrites.map((b) => b.suggested) || [];
-      const extractedSkills: string[] = (suggestions?.gap_keywords || [])
-        .map((k: any) => (typeof k === 'string' ? k : k.keyword || ''))
-        .filter(Boolean);
-
-      await analysisApi.exportResumePdf({
-        target_role: activeTitle || 'Software Engineer',
-        summary: resumeText.trim().slice(0, 400),
-        experience: [
-          {
-            title: activeTitle || 'Senior Engineer',
-            company: 'Engineering Track Record',
-            bullets: bullets.length > 0 ? bullets : [resumeText.trim()],
-          },
-        ],
-        skills:
-          extractedSkills.length > 0
-            ? extractedSkills
-            : ['Python', 'TypeScript', 'FastAPI', 'PostgreSQL', 'Docker', 'Kubernetes'],
-      });
-      toast.success('ATS Resume PDF Downloaded!');
+      await analysisApi.exportResumePdf(resumeText, activeTitle);
+      toast.success('Resume PDF downloaded');
     } catch (err: any) {
       toast.error('PDF Generation Failed', err?.message || 'Check backend PDF service status');
     } finally {
@@ -131,7 +112,7 @@ export function ResumeSuggestions() {
                   )}
                 >
                   <TrendingUp className="h-3 w-3" />
-                  ATS Match: {suggestions.match_score}/100
+                  AI estimate {suggestions.match_score}/100
                 </Badge>
               )}
             </div>
@@ -181,7 +162,7 @@ export function ResumeSuggestions() {
                 className="text-xs rounded-xl gap-1.5 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10 font-semibold h-8"
               >
                 <Download className={`h-3.5 w-3.5 ${isExporting ? 'animate-spin' : ''}`} />
-                {isExporting ? 'Compiling PDF...' : 'Download ATS PDF'}
+                {isExporting ? 'Compiling PDF...' : 'Download PDF'}
               </Button>
             </div>
           </CardHeader>

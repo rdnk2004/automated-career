@@ -62,8 +62,9 @@ export const useSetPrimaryResume = () => {
 export const useAnalyzeWithDestroyer = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (resumeId: string) => resumeApi.analyzeWithDestroyer(resumeId),
-    onSuccess: (_data, resumeId) => {
+    mutationFn: ({ id, location }: { id: string; location: string }) =>
+      resumeApi.analyzeWithDestroyer(id, location),
+    onSuccess: (_data, { id: resumeId }) => {
       queryClient.invalidateQueries({ queryKey: ['targeted-resumes'] });
       queryClient.invalidateQueries({ queryKey: ['targeted-resume', resumeId] });
       queryClient.invalidateQueries({ queryKey: ['career-score'] });

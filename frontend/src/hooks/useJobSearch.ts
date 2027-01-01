@@ -1,4 +1,6 @@
+import { useEffect } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
+import { useJobStore } from '@/stores/jobStore';
 import { jobsApi } from '@/services/jobsApi';
 import { analysisApi } from '@/services/analysisApi';
 
@@ -9,8 +11,15 @@ const searchOptions = (title: string, location: string, limit = 30) => ({
   refetchOnWindowFocus: false,
 });
 
-export const useJobSearch = (title: string, location: string, limit = 30) =>
-  useQuery({ ...searchOptions(title, location, limit), enabled: !!title.trim() });
+export const useJobSearch = (title: string, location: string, limit = 30) => {
+  // A cached search can become active again without running its query function.
+  const rememberSearch = useJobStore(state => state.rememberSearch);
+  useEffect(() => {
+    if (title.trim()) rememberSearch(title, location);
+  }, [title, location, rememberSearch]);
+
+  return useQuery({ ...searchOptions(title, location, limit), enabled: !!title.trim() });
+};
 
 export const useJobKeywords = (title: string, location: string) => {
   // Observe the same search result. Independent keyword requests could race ingestion.
@@ -25,6 +34,6 @@ export const useJobKeywords = (title: string, location: string) => {
 export const useResumeSuggestion = () => {
   return useMutation({
     mutationFn: ({ resumeText, targetRole }: { resumeText: string, targetRole: string }) => 
-      analysisApi.analyzeResume(resumeText, targetRole)
+      analysisApi.analyzeResume(resumeText, targetRole, useJobStore.getState().activeLocation)
   });
 };

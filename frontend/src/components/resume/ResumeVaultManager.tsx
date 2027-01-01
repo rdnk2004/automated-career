@@ -23,9 +23,9 @@ interface ResumeVaultManagerProps {
   resumes: TargetedResume[];
   selectedResumeId: string | null;
   onSelectResume: (resume: TargetedResume) => void;
-  onCreateResume: (payload: { title: string; target_role: string; raw_text: string; is_primary: boolean }) => void;
-  onDeleteResume: (id: string) => void;
-  onSetPrimary: (id: string) => void;
+  onCreateResume: (payload: { title: string; target_role: string; raw_text: string; is_primary: boolean }) => Promise<TargetedResume>;
+  onDeleteResume: (id: string) => Promise<unknown>;
+  onSetPrimary: (id: string) => Promise<unknown>;
   onExportPdf?: () => void;
   isExporting?: boolean;
   activeRole: string;
@@ -84,19 +84,28 @@ export function ResumeVaultManager({
     setShowCreateModal(true);
   };
 
-  const handleSaveManual = () => {
+  const [isSaving, setIsSaving] = useState(false);
+  const handleSaveManual = async () => {
+    if (isSaving) return;
     if (!newTitle.trim() || !newText.trim()) {
       toast.error('Missing Information', 'Please provide a title and resume text.');
       return;
     }
-    onCreateResume({
-      title: newTitle.trim(),
-      target_role: newRole.trim() || activeRole,
-      raw_text: newText.trim(),
-      is_primary: isPrimary,
-    });
-    setShowCreateModal(false);
-    toast.success('Targeted Resume Created', `Saved to vault for ${newRole}`);
+    setIsSaving(true);
+    try {
+      const saved = await onCreateResume({
+        title: newTitle.trim(),
+        target_role: newRole.trim() || activeRole,
+        raw_text: newText.trim(),
+        is_primary: isPrimary,
+      });
+      setShowCreateModal(false);
+      toast.success('Targeted Resume Created', 'Saved to vault for ' + saved.target_role);
+    } catch {
+      toast.error('Could not save resume', 'Your draft is still here. Check the connection and retry.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleOpenUpload = () => {
@@ -211,7 +220,7 @@ export function ResumeVaultManager({
           })}
         </div>
 
-        {/* Action Buttons: Upload PDF, New Resume, Export ATS PDF */}
+        {/* Action Buttons: Upload PDF, New Resume, Export editor PDF */}
         <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
           {onExportPdf && resumes.length > 0 && (
             <Button
@@ -222,7 +231,7 @@ export function ResumeVaultManager({
               className="h-8 text-xs rounded-xl border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10 font-semibold gap-1.5"
             >
               <Download className={`h-3.5 w-3.5 ${isExporting ? 'animate-spin' : ''}`} />
-              {isExporting ? 'Exporting...' : 'Export ATS PDF'}
+              {isExporting ? 'Exporting...' : 'Export editor PDF'}
             </Button>
           )}
 
@@ -283,8 +292,8 @@ export function ResumeVaultManager({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {filteredResumes.map((res) => {
             const isSelected = res.id === selectedResumeId;
-            const bsFactor = res.bs_factor || res.last_analysis?.overall_bs_factor;
-            const matchScore = res.match_score || res.last_analysis?.match_score;
+            const bsFactor = res.bs_factor ?? res.last_analysis?.overall_bs_factor;
+            const matchScore = res.match_score ?? res.last_analysis?.match_score;
 
             return (
               <div
@@ -324,8 +333,10 @@ export function ResumeVaultManager({
                       title={res.is_primary ? "Primary Resume" : "Click to Set as Primary Resume"}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onSetPrimary(res.id);
-                        toast.success('Set as Primary Resume for ' + res.target_role);
+                        void onSetPrimary(res.id).then(
+                          () => toast.success('Set as Primary Resume for ' + res.target_role),
+                          () => toast.error('Could not change the primary resume'),
+                        );
                       }}
                       className={cn(
                         'p-1 transition-colors rounded-lg',
@@ -342,8 +353,10 @@ export function ResumeVaultManager({
                       onClick={(e) => {
                         e.stopPropagation();
                         if (confirm(`Delete "${res.title}"?`)) {
-                          onDeleteResume(res.id);
-                          toast.info('Resume Removed from Vault');
+                          void onDeleteResume(res.id).then(
+                            () => toast.info('Resume removed from vault'),
+                            () => toast.error('Could not delete the resume'),
+                          );
                         }
                       }}
                       className="p-1 text-muted-foreground hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors"
@@ -373,7 +386,7 @@ export function ResumeVaultManager({
 
                     {matchScore !== undefined && (
                       <span className="px-1.5 py-0.5 rounded-md bg-blue-500/15 text-blue-300 font-bold">
-                        ATS: {matchScore}%
+                        AI estimate: {matchScore}/100
                       </span>
                     )}
                   </div>
@@ -626,6 +639,7 @@ export function ResumeVaultManager({
               </Button>
               <Button
                 size="sm"
+                disabled={isSaving}
                 onClick={handleSaveManual}
                 className="bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold gap-1.5 h-9 px-4 shadow-lg shadow-indigo-600/30"
               >

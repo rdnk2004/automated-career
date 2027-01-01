@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react';
+import { isAxiosError } from 'axios';
+import { useJobKeywords } from '@/hooks/useJobSearch';
 import { JobSearchBar } from '@/components/resume/JobSearchBar';
 import { JDKeywordCloud } from '@/components/resume/JDKeywordCloud';
 import { GapHeatmap } from '@/components/resume/GapHeatmap';
@@ -19,13 +21,14 @@ import {
 } from 'lucide-react';
 
 export default function Resume() {
-  const { activeTitle, setActiveTitle } = useJobStore();
+  const { activeTitle, setActiveTitle, activeLocation } = useJobStore();
+  const market = useJobKeywords(activeTitle, activeLocation);
   const { data: resumes = [] } = useResumes();
-  const { mutate: createResume } = useCreateResume();
-  const { mutate: updateResume, isPending: isUpdating } = useUpdateResume();
-  const { mutate: deleteResume } = useDeleteResume();
-  const { mutate: setPrimaryResume } = useSetPrimaryResume();
-  const { mutate: analyzeWithDestroyer, isPending: isAnalyzing } = useAnalyzeWithDestroyer();
+  const { mutateAsync: createResume } = useCreateResume();
+  const { mutateAsync: updateResume, isPending: isUpdating } = useUpdateResume();
+  const { mutateAsync: deleteResume } = useDeleteResume();
+  const { mutateAsync: setPrimaryResume } = useSetPrimaryResume();
+  const { mutateAsync: analyzeWithDestroyer, isPending: isAnalyzing } = useAnalyzeWithDestroyer();
 
   const [selectedResumeId, setSelectedResumeId] = useState<string | null>(null);
   const [editedText, setEditedText] = useState('');
@@ -51,7 +54,13 @@ export default function Resume() {
 
   const activeResume = resumes.find((r) => r.id === selectedResumeId) || null;
 
+  const review = !hasUnsavedChanges &&
+    activeResume?.last_analysis?.market_location === activeLocation.trim().toLowerCase()
+    ? activeResume?.last_analysis : undefined;
+
   const handleSelectResume = (resume: TargetedResume) => {
+    if (isUpdating || isAnalyzing) return;
+    if (hasUnsavedChanges && !window.confirm('Discard unsaved changes to this resume?')) return;
     setSelectedResumeId(resume.id);
     setEditedText(resume.raw_text);
     setHasUnsavedChanges(false);
@@ -65,18 +74,17 @@ export default function Resume() {
     setHasUnsavedChanges(true);
   };
 
-  const handleSaveText = () => {
-    if (!activeResume) return;
-    updateResume(
-      { id: activeResume.id, payload: { raw_text: editedText } },
-      {
-        onSuccess: () => {
-          setHasUnsavedChanges(false);
-          toast.success('Resume Changes Saved to Vault');
-        },
-        onError: (err: any) => toast.error('Failed to save resume', err?.message),
-      }
-    );
+  const handleSaveText = async () => {
+    if (!activeResume || isUpdating) return false;
+    try {
+      await updateResume({ id: activeResume.id, payload: { raw_text: editedText } });
+      setHasUnsavedChanges(false);
+      toast.success('Resume saved');
+      return true;
+    } catch {
+      toast.error('Save failed', 'Your edits are still in the editor. Retry before reviewing.');
+      return false;
+    }
   };
 
   const handleInsertBullets = (bullets: string[]) => {
@@ -86,56 +94,35 @@ export default function Resume() {
     setHasUnsavedChanges(true);
   };
 
-  const handleRunDestroyer = () => {
-    if (!activeResume) return;
-    // Save current text first if changed
-    if (hasUnsavedChanges) {
-      updateResume({ id: activeResume.id, payload: { raw_text: editedText } });
-      setHasUnsavedChanges(false);
+  const handleRunDestroyer = async () => {
+    if (!activeResume || isUpdating || isAnalyzing) return;
+    if (activeTitle.trim().toLowerCase() !== activeResume.target_role.trim().toLowerCase()) {
+      toast.error('Role mismatch', 'Select a resume for this search or search for the resume’s target role.');
+      return;
     }
-
-    toast.ai(
-      'Executing The Resume Destroyer...',
-      `Brutally analyzing ${activeResume.title} against live ${activeResume.target_role} market data`
-    );
-
-    analyzeWithDestroyer(activeResume.id, {
-      onSuccess: (data) => {
-        toast.success(
-          'Resume Teardown Complete!',
-          `BS Factor: ${data.overall_bs_factor.toFixed(1)}/10 • ATS Match: ${data.match_score}%`
-        );
-      },
-      onError: (err: any) => toast.error('Resume Destroyer Failed', err?.message),
-    });
+    if (!market.data?.length) {
+      toast.error('Job evidence unavailable', market.isLoading
+        ? 'Wait for the search to finish.' : 'Run a search with matching job descriptions first.');
+      return;
+    }
+    if (hasUnsavedChanges && !(await handleSaveText())) return;
+    try {
+      const audit = await analyzeWithDestroyer({ id: activeResume.id, location: activeLocation });
+      toast.success('Resume review saved', 'AI fit estimate ' + audit.match_score + '/100');
+    } catch (error) {
+      const detail = isAxiosError(error) && error.response?.data?.detail;
+      toast.error('Review unavailable', typeof detail === 'string' ? detail : 'No new score was saved.');
+    }
   };
 
   const handleExportPdf = async () => {
     if (!activeResume) return;
     setIsExportingPdf(true);
-    toast.info('Generating ATS-Optimized PDF...', 'Compiling recruiter-ready single-column PDF');
-
     try {
-      const bullets = activeResume.last_analysis?.bullet_rewrites?.map((b) => b.suggested) || [];
-      const extractedSkills = (activeResume.last_analysis?.gap_keywords || [])
-        .map((k: any) => (typeof k === 'string' ? k : k.keyword || ''))
-        .filter(Boolean);
-
-      await analysisApi.exportResumePdf({
-        target_role: activeResume.target_role || activeTitle || 'Engineer',
-        summary: editedText.trim().slice(0, 400),
-        experience: [
-          {
-            title: activeResume.target_role || 'Lead Engineer',
-            company: 'Track Record & Projects',
-            bullets: bullets.length > 0 ? bullets : [editedText.trim()],
-          },
-        ],
-        skills: extractedSkills.length > 0 ? extractedSkills : ['Python', 'TypeScript', 'FastAPI', 'PostgreSQL', 'Docker'],
-      });
-      toast.success('ATS Resume PDF Downloaded!');
-    } catch (err: any) {
-      toast.error('PDF Generation Failed', err?.message);
+      await analysisApi.exportResumePdf(editedText, activeResume.target_role);
+      toast.success('Resume PDF downloaded');
+    } catch (error) {
+      toast.error('PDF generation failed', error instanceof Error ? error.message : 'Retry export');
     } finally {
       setIsExportingPdf(false);
     }
@@ -201,6 +188,8 @@ export default function Resume() {
                 <CardContent className="p-4 space-y-3">
                   <textarea
                     rows={14}
+                    disabled={isUpdating || isAnalyzing}
+                    aria-label="Resume text"
                     value={editedText}
                     onChange={(e) => handleTextChange(e.target.value)}
                     placeholder="Paste or edit your resume text here..."
@@ -220,7 +209,7 @@ export default function Resume() {
 
               {/* Featured GitHub Project Recommendations */}
               <ProjectRecommendations
-                projects={activeResume?.last_analysis?.recommended_projects}
+                projects={review?.recommended_projects}
                 targetRole={activeResume?.target_role || activeTitle}
                 onInsertBullets={handleInsertBullets}
               />
@@ -232,9 +221,15 @@ export default function Resume() {
 
             {/* Right Column (7 Cols): The Resume Destroyer Teardown & Reconstruction */}
             <div className="lg:col-span-7 space-y-6">
+              {review?.checked_at && (
+                <p className="text-xs text-muted-foreground mb-3">
+                  Saved review · {review.market_location || 'All locations'} · Job search from{' '}
+                  {new Date(review.checked_at).toLocaleString()}
+                </p>
+              )}
               <ResumeDestroyerCard
-                audit={activeResume?.last_analysis}
-                isLoading={isAnalyzing}
+                audit={review}
+                isLoading={isAnalyzing || isUpdating}
                 onAnalyze={handleRunDestroyer}
                 targetRole={activeResume?.target_role || activeTitle}
               />
