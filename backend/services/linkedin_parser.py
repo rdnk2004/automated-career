@@ -1,4 +1,5 @@
 import zipfile
+import zlib
 import csv
 import io
 from typing import Dict, List, Any
@@ -101,7 +102,7 @@ def parse_zip(zip_bytes: bytes) -> Dict[str, Any]:
                             "headline": row.get("Headline", ""),
                             "summary": row.get("Summary", ""),
                             "location": row.get("Location", "") or row.get("Geo Location", ""),
-                            "linkedin_url": row.get("Profile Link", "") or row.get("Websites", "")
+                            "linkedin_url": row.get("Profile Link", "")
                         }
                         
                 elif name == "positions.csv":
@@ -135,7 +136,7 @@ def parse_zip(zip_bytes: bytes) -> Dict[str, Any]:
                         result["certifications"].append({
                             "name": row.get("Name", ""),
                             "authority": row.get("Authority", ""),
-                            "url": row.get("Url", ""),
+                            "url": row.get("URL") or row.get("Url", ""),
                             "date": normalize_date(row.get("Started On", ""))
                         })
 
@@ -144,7 +145,7 @@ def parse_zip(zip_bytes: bytes) -> Dict[str, Any]:
                         result["projects"].append({
                             "title": row.get("Title", "") or row.get("Name", ""),
                             "description": row.get("Description", ""),
-                            "url": row.get("Url", ""),
+                            "url": row.get("URL") or row.get("Url", ""),
                             "start_date": normalize_date(row.get("Started On", "")),
                             "end_date": normalize_date(row.get("Finished On", ""))
                         })
@@ -186,7 +187,7 @@ def parse_zip(zip_bytes: bytes) -> Dict[str, Any]:
                             "date": normalize_date(row.get("Published On", ""))
                         })
                             
-    except (zipfile.BadZipFile, csv.Error, RuntimeError, EOFError, OSError) as exc:
+    except (zipfile.BadZipFile, zlib.error, csv.Error, RuntimeError, EOFError, OSError) as exc:
         raise ValueError("Unreadable LinkedIn archive or CSV") from exc
 
     return result

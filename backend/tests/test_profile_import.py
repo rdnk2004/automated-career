@@ -1,6 +1,6 @@
 from io import BytesIO
 from uuid import uuid4
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 from fastapi import BackgroundTasks, HTTPException, UploadFile
@@ -180,3 +180,23 @@ async def test_scores_distinguish_unmeasured_from_zero_and_omit_invented_metrics
 ])
 def test_dates_keep_original_precision(source, expected):
     assert normalize_date(source) == expected
+
+
+def test_portfolio_is_not_a_linkedin_profile():
+    data = BytesIO()
+    with ZipFile(data, "w") as z:
+        z.writestr("Profile.csv", "Headline,Websites\nStudent,https://example.org")
+        z.writestr("Projects.csv", "Title,URL\nMy work,https://example.org")
+    parsed = linkedin_parser.parse_zip(data.getvalue())
+    assert not parsed["profile"]["linkedin_url"]
+    assert parsed["projects"][0]["url"] == "https://example.org"
+
+
+def test_corrupt_compression_is_handled_as_bad_input():
+    data = BytesIO()
+    with ZipFile(data, "w", compression=ZIP_DEFLATED) as z:
+        z.writestr("Skills.csv", "Name\nPython")
+    raw = bytearray(data.getvalue())
+    raw[30 + len("Skills.csv")] = 0xff
+    with pytest.raises(ValueError):
+        linkedin_parser.parse_zip(raw)
