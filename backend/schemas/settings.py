@@ -1,6 +1,5 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 from typing import List, Dict, Any, Optional, Literal
-from datetime import datetime
 
 class SettingsUpdate(BaseModel):
     target_roles: List[str]
@@ -13,14 +12,15 @@ class N8nWorkflowItem(BaseModel):
     status: str
 
 class N8nStatusResponse(BaseModel):
-    connected: bool
+    connected: Optional[bool] = None
     webhook_url: str
-    active_workflows: List[N8nWorkflowItem]
+    active_workflows: Optional[List[N8nWorkflowItem]] = None
 
 class SettingsResponse(BaseModel):
     github_pat_set: bool
     indeed_api_key_set: bool
     gemini_key_set: bool
+    job_board_names: Optional[List[str]]
     target_roles: List[str]
     sync_schedule: Dict[str, Any]
     n8n_status: Optional[N8nStatusResponse] = None
