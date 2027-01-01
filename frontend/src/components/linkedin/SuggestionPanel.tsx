@@ -204,7 +204,7 @@ export function SuggestionPanel({
                 <div className="space-y-1">
                   <h4 className="font-bold font-heading text-foreground text-sm">No Keyword Gaps Analyzed</h4>
                   <p className="text-xs text-muted-foreground max-w-xs mx-auto">
-                    Click <strong className="text-indigo-300">"Run Analysis"</strong> at the top to scan your profile against live Indeed job listings.
+                    Click <strong className="text-indigo-300">"Run Analysis"</strong> at the top to scan your profile using your saved information.
                   </p>
                 </div>
               </div>

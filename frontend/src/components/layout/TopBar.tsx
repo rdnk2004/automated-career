@@ -1,6 +1,7 @@
 import { useLocation } from 'react-router-dom';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useRefreshCareerScore } from '@/hooks/useAnalysis';
+import { AuditError } from '@/components/dashboard/AuditError';
 import { toast } from '@/hooks/useToast';
 import {
   LayoutDashboard,
@@ -24,13 +25,13 @@ export function TopBar() {
   const getPageInfo = (path: string) => {
     switch (path) {
       case '/':
-        return { title: 'Executive Career Dashboard', icon: LayoutDashboard, subtitle: 'Real-time readiness & weekly priority actions' };
+        return { title: 'Career dashboard', icon: LayoutDashboard, subtitle: 'Saved AI estimates and suggested actions' };
       case '/linkedin':
         return { title: 'LinkedIn Optimization Studio', icon: Linkedin, subtitle: 'AI section scoring, keyword gaps & bullet point rewrites' };
       case '/github':
         return { title: 'GitHub Portfolio Inspector', icon: Github, subtitle: 'Repository security audits, secret detection & README studio' };
       case '/resume':
-        return { title: 'Resume Market Matcher', icon: FileText, subtitle: 'Live JD scraping, keyword matrix & ATS-ready PDF generation' };
+        return { title: 'Resume Market Matcher', icon: FileText, subtitle: 'Company job boards, keyword coverage and resume drafts' };
       case '/settings':
         return { title: 'System Settings & Keys', icon: Settings, subtitle: 'API integrations, target roles & n8n scheduled workflows' };
       default:
@@ -46,10 +47,10 @@ export function TopBar() {
   };
 
   const handleQuickAudit = () => {
-    toast.ai('Synthesizing Career Readiness...', `Evaluating signals for ${targetRole}`);
+    toast.ai('Running audit…', `Reviewing saved information for ${targetRole}`);
     refreshScore(targetRole, {
-      onSuccess: () => toast.success('Career Score Snapshot updated!'),
-      onError: (err: any) => toast.error('Audit failed', err?.message || 'Check Gemini configuration'),
+      onSuccess: () => toast.success('Audit saved'),
+      onError: (error) => toast.error('Audit failed', <AuditError error={error} />),
     });
   };
 
@@ -88,18 +89,18 @@ export function TopBar() {
         <Badge
           variant="outline"
           onClick={openPalette}
-          className="cursor-pointer hover:border-indigo-500/40 transition-all inline-flex items-center gap-1.5 bg-indigo-500/10 text-indigo-300 border-indigo-500/20 text-xs font-semibold py-1 px-2.5"
+          className="max-w-36 sm:max-w-60 truncate cursor-pointer hover:border-indigo-500/40 transition-all inline-flex items-center gap-1.5 bg-indigo-500/10 text-indigo-300 border-indigo-500/20 text-xs font-semibold py-1 px-2.5"
         >
           <Target className="h-3 w-3 text-indigo-400" />
           <span className="hidden sm:inline font-normal text-muted-foreground">Target:</span>
-          {targetRole || 'AI Engineer'}
+          {targetRole || 'Choose role'}
         </Badge>
 
         {/* Quick Run Audit Button */}
         <Button
           size="sm"
           onClick={handleQuickAudit}
-          disabled={isAuditing}
+          disabled={isAuditing || !targetRole.trim()}
           className="hidden sm:inline-flex bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl h-8 px-3 text-xs font-semibold gap-1.5 shadow-md shadow-indigo-600/25"
         >
           {isAuditing ? (
@@ -116,7 +117,6 @@ export function TopBar() {
             <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-indigo-500 via-purple-600 to-pink-500 flex items-center justify-center font-bold text-xs text-white shadow-md ring-2 ring-indigo-500/25 font-heading">
               RD
             </div>
-            <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-slate-950"></span>
           </div>
           <div className="hidden lg:block text-xs text-left">
             <div className="font-bold text-foreground leading-tight font-heading">RDNK</div>

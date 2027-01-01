@@ -56,30 +56,22 @@ export function LinkedInCategorizedStudio({
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
-  const handleApplyToDraft = (sectionType: string, newContent: any, key: string) => {
-    if (!profile?.sections) {
-      handleCopy(typeof newContent === 'string' ? newContent : JSON.stringify(newContent), key);
+  const handleApplyToDraft = (sectionType: 'headline' | 'about', newContent?: string) => {
+    if (!newContent?.trim()) return;
+    const section = profile?.sections?.find(({ section_type }) =>
+      section_type === sectionType || (sectionType === 'about' && section_type === 'summary')
+    );
+    if (!section) {
+      toast.warning('Section missing', 'Add the section first or copy the suggestion manually.');
       return;
     }
 
-    const sec = profile.sections.find(
-      (s) => s.section_type.toLowerCase() === sectionType.toLowerCase()
-    );
-
-    if (sec) {
-      setDraftContent(sec.id, {
-        ...sec.content,
-        suggestedRewrite: newContent,
-      });
-      setCopiedKey(key);
-      toast.success(
-        'Applied to Draft Editor',
-        `Staged new content in ${sec.title || sec.section_type}`
-      );
-      setTimeout(() => setCopiedKey(null), 2000);
-    } else {
-      handleCopy(typeof newContent === 'string' ? newContent : JSON.stringify(newContent), key);
-    }
+    const current = useProfileStore.getState().draftEdits[section.id] ?? section.content;
+    const changes = sectionType === 'headline'
+      ? { headline: newContent }
+      : { summary: newContent, text: newContent };
+    setDraftContent(section.id, { ...current, ...changes });
+    toast.success('Draft updated', 'Use Edit All to review and save this change locally.');
   };
 
   if (isLoading) {
@@ -236,7 +228,7 @@ export function LinkedInCategorizedStudio({
                         <Button
                           size="xs"
                           variant="outline"
-                          onClick={() => handleApplyToDraft('headline', h.headline, key)}
+                          onClick={() => handleApplyToDraft('headline', h.headline)}
                           className="h-6 text-[11px] px-2.5 rounded-lg border-blue-500/30 text-blue-300 hover:bg-blue-500/10 font-semibold gap-1"
                         >
                           <PlusCircle className="h-3 w-3" />
@@ -305,7 +297,7 @@ export function LinkedInCategorizedStudio({
                       size="xs"
                       variant="outline"
                       onClick={() =>
-                        handleApplyToDraft('about', suggestions.about_rewrite, 'about_rewrite')
+                        handleApplyToDraft('about', suggestions.about_rewrite)
                       }
                       className="h-6 text-[11px] px-2.5 rounded-lg border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10 font-semibold gap-1"
                     >

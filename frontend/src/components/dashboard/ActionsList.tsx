@@ -14,8 +14,10 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-export function ActionsList({ actions = [] }: { actions: string[] }) {
-  const { completedWeeklyActions, toggleWeeklyAction, clearCompletedWeeklyActions } = useSettingsStore();
+export function ActionsList({ actions = [], savedAt }: { actions: string[]; savedAt?: string }) {
+  const { targetRole, weeklyProgress, toggleWeeklyAction, clearCompletedWeeklyActions } = useSettingsStore();
+  const progress = weeklyProgress[targetRole];
+  const completedWeeklyActions = savedAt && progress?.savedAt === savedAt ? progress.completed : [];
 
   const getActionMetadata = (text: string) => {
     const t = text.toLowerCase();
@@ -46,7 +48,7 @@ export function ActionsList({ actions = [] }: { actions: string[] }) {
   const allDone = actions.length > 0 && actions.every((_, i) => completedWeeklyActions.includes(i));
 
   return (
-    <Card className="col-span-2 glass-card border-border/50 shadow-xl overflow-hidden flex flex-col justify-between">
+    <Card className="min-w-0 glass-card border-border/50 shadow-xl overflow-hidden flex flex-col justify-between">
       <div>
         <CardHeader className="flex flex-row items-center justify-between pb-3 border-b border-border/30">
           <div>
@@ -54,10 +56,10 @@ export function ActionsList({ actions = [] }: { actions: string[] }) {
               <div className="p-1.5 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
                 <Zap className="h-4 w-4" />
               </div>
-              High-Impact Actions This Week
+              Suggested actions
             </CardTitle>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Synthesized by AI intelligence engine to maximize career market readiness
+              AI suggestions from the saved audit
             </p>
           </div>
 
@@ -78,7 +80,7 @@ export function ActionsList({ actions = [] }: { actions: string[] }) {
               <Button
                 variant="ghost"
                 size="xs"
-                onClick={clearCompletedWeeklyActions}
+                onClick={() => clearCompletedWeeklyActions(targetRole)}
                 className="text-[10px] text-muted-foreground hover:text-foreground h-6 px-1.5"
                 title="Reset completed actions"
               >
@@ -95,9 +97,9 @@ export function ActionsList({ actions = [] }: { actions: string[] }) {
                 <PartyPopper className="h-4 w-4" />
               </div>
               <div className="flex-1">
-                <span className="font-bold block text-emerald-200">All weekly priorities completed!</span>
+                <span className="font-bold block text-emerald-200">All listed actions completed.</span>
                 <span className="text-emerald-400/80 text-[11px]">
-                  Your profile and portfolio are primed for executive opportunities.
+                  Review your changes before running another audit.
                 </span>
               </div>
             </div>
@@ -118,7 +120,8 @@ export function ActionsList({ actions = [] }: { actions: string[] }) {
                 )}
               >
                 <button
-                  onClick={() => toggleWeeklyAction(i)}
+                  disabled={!savedAt}
+                  onClick={() => savedAt && toggleWeeklyAction(i, savedAt)}
                   aria-label={isDone ? 'Mark uncompleted' : 'Mark completed'}
                   className="mt-0.5 text-muted-foreground hover:text-indigo-400 transition-colors shrink-0 cursor-pointer"
                 >
