@@ -80,7 +80,7 @@
     },
     {
       "parameters": {
-        "url": "=http://backend:8000/api/jobs/search?title={{ encodeURIComponent($json.target_roles) }}&limit=30&include_details=true&location={{ encodeURIComponent($('Get Career Settings').first().json.job_location || '') }}",
+        "url": "=http://backend:8000/api/jobs/search?title={{ encodeURIComponent($json.target_roles) }}&limit=30&include_details=true&location=",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
@@ -88,10 +88,40 @@
         }
       },
       "id": "node-search-jobs",
+      "onError": "continueErrorOutput",
       "name": "Search Jobs per Role",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [1120, 240]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond-observed-keywords",
+              "leftValue": "={{ $json.keywords }}",
+              "rightValue": "",
+              "operator": { "type": "array", "operation": "notEmpty", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "node-check-sample",
+      "name": "Has Measured Keywords?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1340, 240]
+    },
+    {
+      "parameters": {},
+      "id": "node-no-audit",
+      "name": "Skipped or Failed Review",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1560, 460]
     },
     {
       "parameters": {
@@ -101,12 +131,13 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ target_role: $('Split by Role').item.json.target_roles }) }}",
+        "jsonBody": "={{ JSON.stringify({ target_role: $('Split by Role').item.json.target_roles, location: '' }) }}",
         "options": {
           "timeout": 120000
         }
       },
       "id": "node-synthesize",
+      "onError": "continueErrorOutput",
       "name": "Synthesize Career Score",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -208,12 +239,20 @@
     },
     "Search Jobs per Role": {
       "main": [
-        [{ "node": "Synthesize Career Score", "type": "main", "index": 0 }]
+        [{ "node": "Has Measured Keywords?", "type": "main", "index": 0 }],
+        [{ "node": "Skipped or Failed Review", "type": "main", "index": 0 }]
+      ]
+    },
+    "Has Measured Keywords?": {
+      "main": [
+        [{ "node": "Synthesize Career Score", "type": "main", "index": 0 }],
+        [{ "node": "Skipped or Failed Review", "type": "main", "index": 0 }]
       ]
     },
     "Synthesize Career Score": {
       "main": [
-        [{ "node": "Log Sync Success", "type": "main", "index": 0 }]
+        [{ "node": "Log Sync Success", "type": "main", "index": 0 }],
+        [{ "node": "Skipped or Failed Review", "type": "main", "index": 0 }]
       ]
     },
     "On Workflow Error": {
