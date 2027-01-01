@@ -97,7 +97,7 @@ export function CertificationsEditor({
       {/* Sub-toolbar: Add button and collapse/expand all */}
       <div className="flex items-center justify-between pb-1">
         <span className="text-xs text-muted-foreground">
-          {certs.length} {certs.length === 1 ? 'Credential' : 'Credentials'} Verified
+          {certs.length} {certs.length === 1 ? 'Credential' : 'Credentials'} listed
         </span>
 
         <div className="flex items-center gap-2">
@@ -293,7 +293,7 @@ export function CertificationsEditor({
                             className="inline-flex items-center gap-1.5 text-xs text-indigo-400 hover:text-indigo-300 font-medium hover:underline"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
-                            View Verified Credential Certificate
+                            View credential
                           </a>
                         </div>
                       ) : (

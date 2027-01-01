@@ -3,7 +3,7 @@ import { Clock, Sparkles } from 'lucide-react';
 
 interface AboutContent {
   summary?: string;
-  [key: string]: any;
+  text?: string;
 }
 
 export function AboutEditor({
@@ -21,9 +21,9 @@ export function AboutEditor({
 
   const handleChange = (val: string) => {
     if (typeof content === 'string') {
-      onChange({ summary: val });
+      onChange({ summary: val, text: val });
     } else {
-      onChange({ ...content, summary: val });
+      onChange({ ...content, summary: val, text: val });
     }
   };
 

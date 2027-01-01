@@ -1,3 +1,5 @@
+import { isAxiosError } from 'axios';
+import type { ProfileSection } from '@/types/profile';
 import { useState, useMemo } from 'react';
 import { useProfile, useUpdateSection } from '@/hooks/useProfile';
 import { useProfileStore } from '@/stores/profileStore';
@@ -59,13 +61,13 @@ interface ConsolidatedSection {
   id: string;
   section_type: string;
   title: string;
-  content: any;
+  content: ProfileSection['content'];
   ai_score?: number;
   item_count: number;
 }
 
 export function ProfileEditor() {
-  const { data: profile, isLoading } = useProfile();
+  const { data: profile, isLoading, error, refetch } = useProfile();
   const { mutate: updateSection, isPending } = useUpdateSection();
   const {
     viewMode,
@@ -86,7 +88,7 @@ export function ProfileEditor() {
   const consolidatedSections = useMemo((): ConsolidatedSection[] => {
     if (!profile || !profile.sections) return [];
 
-    const groupMap: Record<string, { sections: any[]; items: any[] }> = {};
+    const groupMap: Record<string, { sections: ProfileSection[]; items: unknown[] }> = {};
 
     profile.sections.forEach((sec) => {
       let normType = sec.section_type.toLowerCase();
@@ -120,8 +122,8 @@ export function ProfileEditor() {
         else if (c.education && Array.isArray(c.education)) groupMap[normType].items.push(...c.education);
         else if (c.degree || c.school || sec.title) groupMap[normType].items.push(c.degree ? c : { degree: sec.title, ...c });
       } else if (normType === 'skills') {
-        if (Array.isArray(c)) groupMap[normType].items.push(...c.map((s: any) => (typeof s === 'string' ? s : s.name || '')));
-        else if (c.skills && Array.isArray(c.skills)) groupMap[normType].items.push(...c.skills.map((s: any) => (typeof s === 'string' ? s : s.name || '')));
+        if (Array.isArray(c)) groupMap[normType].items.push(...c.map((s: string | { name?: string }) => (typeof s === 'string' ? s : s?.name || '')));
+        else if (c.skills && Array.isArray(c.skills)) groupMap[normType].items.push(...c.skills.map((s: string | { name?: string }) => (typeof s === 'string' ? s : s?.name || '')));
       } else if (normType === 'volunteer') {
         if (Array.isArray(c)) groupMap[normType].items.push(...c);
         else if (c.volunteer && Array.isArray(c.volunteer)) groupMap[normType].items.push(...c.volunteer);
@@ -148,9 +150,12 @@ export function ProfileEditor() {
       if (!entry || entry.sections.length === 0) return;
 
       const primarySec = entry.sections[0];
-      const avgScore = Math.round(
-        entry.sections.reduce((acc, s) => acc + (s.ai_score || 78), 0) / entry.sections.length
-      );
+      const measured = entry.sections
+        .map((section) => section.ai_score)
+        .filter((score): score is number => typeof score === 'number');
+      const avgScore = measured.length
+        ? Math.round(measured.reduce((sum, score) => sum + score, 0) / measured.length)
+        : undefined;
 
       if (catType === 'headline') {
         const c = primarySec.content || {};
@@ -325,6 +330,15 @@ export function ProfileEditor() {
     }
   };
 
+  if (error && !(isAxiosError(error) && error.response?.status === 404)) {
+    return (
+      <div role="alert" className="space-y-2 text-sm">
+        <p>Could not load the saved profile.</p>
+        <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+      </div>
+    );
+  }
+
   if (!profile || consolidatedSections.length === 0) {
     return (
       <div className="p-10 glass-card rounded-3xl border border-dashed border-border/50 text-center text-muted-foreground space-y-4 shadow-xl">
@@ -345,7 +359,7 @@ export function ProfileEditor() {
 
   const handleStartEdit = (sec: ConsolidatedSection) => {
     setEditingId(sec.id);
-    setDraftContent(sec.id, sec.content);
+    if (!(expandedSections[sec.id] ?? true)) toggleSectionExpanded(sec.id);
   };
 
   const handleCancelEdit = (secId: string) => {
@@ -367,7 +381,7 @@ export function ProfileEditor() {
           setEditingId(null);
           toast.success('Section Updated', `Saved changes to ${sec.title}`);
         },
-        onError: (err: any) => {
+        onError: (err) => {
           toast.error('Save Failed', err?.message || 'Failed to update section');
         },
       }
@@ -379,7 +393,7 @@ export function ProfileEditor() {
 
   const renderSectionEditor = (sec: ConsolidatedSection, isEditing: boolean) => {
     const currentContent = draftEdits[sec.id] !== undefined ? draftEdits[sec.id] : sec.content;
-    const handleContentChange = (updated: any) => setDraftContent(sec.id, updated);
+    const handleContentChange = (updated: unknown) => setDraftContent(sec.id, updated);
 
     if (viewMode === 'raw') {
       return (
@@ -484,7 +498,7 @@ export function ProfileEditor() {
     }
   };
 
-  const handleAddNewSection = (type: string, title: string, defaultContent: any) => {
+  const handleAddNewSection = (type: string, title: string, defaultContent: ProfileSection['content']) => {
     setShowAddMenu(false);
     updateSection(
       {
@@ -496,7 +510,7 @@ export function ProfileEditor() {
         onSuccess: () => {
           toast.success('Section Added', `Created new ${title} section`);
         },
-        onError: (err: any) => {
+        onError: (err) => {
           toast.error('Add Failed', err?.message);
         },
       }
@@ -640,7 +654,7 @@ export function ProfileEditor() {
                           {countBadge}
                         </Badge>
                       )}
-                      <SectionScore score={sec.ai_score} />
+                      {!dirty && <SectionScore score={sec.ai_score} />}
                       {dirty && (
                         <Badge variant="outline" className="text-[9px] px-1.5 py-0 bg-amber-500/15 text-amber-300 border-amber-500/30 font-mono">
                           Unsaved

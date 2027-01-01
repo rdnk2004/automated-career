@@ -132,7 +132,7 @@ export function SkillsEditor({
       </div>
 
       <div className="flex items-center justify-between text-[11px] text-muted-foreground px-1">
-        <span>Total Verified Skills: <strong className="text-foreground">{skills.length}</strong></span>
+        <span>Listed skills <strong className="text-foreground">{skills.length}</strong></span>
         <span className="font-mono text-[10px]">Optimal target: 25–40 core skills</span>
       </div>
     </div>
